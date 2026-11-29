@@ -3,7 +3,7 @@
 - 分支：`fix/mask-run-url`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/mask-run-url`）
 - 基準：`main` @ cd1a495
 - 規模：一般
-- 狀態：第 2、3 段完成（2026-11-29），待第 4 段獨立審查
+- 狀態：第 5 段第 1 輪完成（2026-11-29），待第 4 段複審
 
 ## 規格
 
@@ -58,7 +58,11 @@
 - 2026-11-29 不擴充遮罩關鍵字（使用者確認）。
 - 2026-11-29 已確認 `maskURLForDisplay` 對 `influxdb://`、`loki://`、`otel://` 照網址解析，`token=` 等敏感參數遮成 `***`，不需另寫處理；新增小函式 `maskSinkDSN`（含 `://` 才遮，`csv:` 原樣），放在 `run.go`。
 - 2026-11-29 `--output` 原本另算一份 `name`（與 `scenarioName` 相同邏輯），一併改用 `scenarioName`，屬計畫內的 run.go 改動。
-- 2026-11-29 已知限制（不在本卡範圍，另開卡）：`reporter.ParseSink` 的錯誤訊息本身可能帶原始 DSN（例如未知 scheme 的 `unknown sink scheme in %q`），本卡只遮 run.go 印的 DSN，不改 reporter 套件（非目標）。
+- 2026-11-29 ~~已知限制：`reporter.ParseSink` 錯誤訊息帶原始 DSN，另開卡~~ → 第 5 段 MEDIUM-1 在 run.go 處理（見下），仍不改 reporter 套件。
+- 2026-11-29 第 5 段 MEDIUM-1：非 CSV 的 `ParseSink` 失敗改印固定文字「無法辨識或格式錯誤的 sink，支援 csv:<路徑>、influxdb(s)://、loki(s)://、otel(s)://」加遮罩後的 DSN，不再印 `%v`。**與審查指示的差異**：`csv:` 的解析失敗仍印原始錯誤（只含檔案路徑與作業系統原因，例如 `no such file or directory`），路徑不是秘密，改成固定文字反而會把「目錄不存在」誤導成「格式錯誤」；以 `TestRunSinkCSVErrorKeepsReason` 守住。代價：influx 缺 bucket 之類的具體原因也一併被固定文字取代。
+- 2026-11-29 第 5 段第 2 項：`maskSinkDSN` 改白名單，只有 `csv:` 前綴原樣，其餘一律 `maskURLForDisplay`。已實測 `maskURLForDisplay` 對 opaque URL（`influxdb:h?token=…` → `influxdb:h?token=***`）會遮 query、大寫 scheme 會轉小寫並遮罩、解析失敗回固定佔位字「（無法解析的網址）」，不需另外處理。
+- 2026-11-29 第 5 段 MEDIUM-2：情境 4 加正向斷言 `token=***`。實作已遮罩，此斷言加上時即為綠（強化測試，不是修 bug）。
+- 2026-11-29 第 5 段 LOW-2：CHANGELOG 補「`--url` 時 JUnit testsuite 與 sink 名稱改為遮罩後網址」的名稱變更提醒；LOW-3：`captureStderr` 改為只在一個 defer 裡還原與 Close。
 - 2026-11-29 驗收情境 1–3 的 `pw` 斷言改檢查 `:pw@`：單獨的 `pw` 兩個字元可能出現在無關字串，`:pw@` 才代表帳密外洩。
 
 ## History
@@ -67,3 +71,6 @@
 - 2026-11-29 第 2 段：新增 `run_mask_test.go`（情境 1–4 共 5 個測試），修前跑 `go test ./cmd/ramplio/... -run 'Masks'` 5 個全紅，原因皆為輸出含 `user:pw@…?token=SECRET`（JUnit testcase name、CSV scenario 欄、兩種 Running 行、`warning: sink "influxdb://127.0.0.1:1/b?token=SECRET" write: …`）。實作後同指令全綠（含既有 7 個 Masks 測試）。
 - 2026-11-29 第 3 段：`go test -race ./...` 16 個套件全 ok；`go build ./...` ok；`go vet ./...` ok；`gofmt -l .` 無輸出；`golangci-lint` 本機未安裝，待 CI 確認。情境 5（baseline／history 不變）由既有 `TestRunSaveBaselineMasksURL`、`TestHistoryMasksURL` 照綠證明。
 - 2026-11-29 commit：c37f69c（fix：run.go＋測試）、40c37b6（docs：CHANGELOG）。
+- 2026-11-29 第 4 段獨立審查：無 CRITICAL／HIGH；MEDIUM-1／2、LOW-2／3 與 maskSinkDSN 白名單進第 5 段。
+- 2026-11-29 第 5 段第 1 輪：先加測試，跑出預期的紅——`TestRunSinkParseErrorMasksDSN` 兩案 stderr 含 `unknown sink scheme in "InfluxDB://127.0.0.1:1/b?token=SECRET"`／`"influxdb:h?token=SECRET"`；`TestMaskSinkDSNMasksAllButCSV` 對 `influxdb:h?token=SECRET` 原樣回傳。情境 4 的 `token=***` 斷言與 `TestRunSinkCSVErrorKeepsReason` 一開始就綠（前者是強化、後者守住 CSV 原因不被吞掉）。修正後完成檢查全綠；`go test -race ./...` 16 個套件全 ok（只有 cmd/ramplio 重跑，其餘 cached）；`go build ./...`、`go vet ./...` ok；`gofmt -l .` 無輸出；golangci-lint 待 CI 確認。
+- 2026-11-29 第 5 段 commit：288d812（fix：sink DSN 白名單與 ParseSink 錯誤）、717e17c（docs：CHANGELOG）。
