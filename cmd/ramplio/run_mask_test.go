@@ -185,7 +185,8 @@ func captureStderr(t *testing.T, fn func()) string {
 	require.NoError(t, pipeErr)
 	old := os.Stderr
 	os.Stderr = w
-	copied := make(chan string)
+	// Buffered so the reader never blocks if fn stops the test before <-copied.
+	copied := make(chan string, 1)
 	go func() {
 		var buf bytes.Buffer
 		_, _ = io.Copy(&buf, r)
