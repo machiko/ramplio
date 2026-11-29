@@ -3,7 +3,7 @@
 - 分支：`fix/mask-run-url`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/mask-run-url`）
 - 基準：`main` @ cd1a495
 - 規模：一般
-- 狀態：第 5 段第 1 輪完成（2026-11-29），待第 4 段複審
+- 狀態：第 4 段複審通過，待使用者同意 push 與開 PR（2026-11-29）
 
 ## 規格
 
@@ -63,6 +63,9 @@
 - 2026-11-29 第 5 段第 2 項：`maskSinkDSN` 改白名單，只有 `csv:` 前綴原樣，其餘一律 `maskURLForDisplay`。已實測 `maskURLForDisplay` 對 opaque URL（`influxdb:h?token=…` → `influxdb:h?token=***`）會遮 query、大寫 scheme 會轉小寫並遮罩、解析失敗回固定佔位字「（無法解析的網址）」，不需另外處理。
 - 2026-11-29 第 5 段 MEDIUM-2：情境 4 加正向斷言 `token=***`。實作已遮罩，此斷言加上時即為綠（強化測試，不是修 bug）。
 - 2026-11-29 第 5 段 LOW-2：CHANGELOG 補「`--url` 時 JUnit testsuite 與 sink 名稱改為遮罩後網址」的名稱變更提醒；LOW-3：`captureStderr` 改為只在一個 defer 裡還原與 Close。
+- 2026-11-29 複審確認：MEDIUM-1 的 csv 偏離（`csv:` 解析失敗仍印原始錯誤）可接受。
+- 2026-11-29 複審 LOW-A 接受：`captureStderr` 的 `copied` 改為容量 1 的 channel，`require` 失敗提早結束測試時讀取 goroutine 不會卡在送出。
+- 2026-11-29 複審 LOW-B 不處理：`csv:` 路徑在警告中原樣印出，與修前行為一致，路徑不是秘密。
 - 2026-11-29 驗收情境 1–3 的 `pw` 斷言改檢查 `:pw@`：單獨的 `pw` 兩個字元可能出現在無關字串，`:pw@` 才代表帳密外洩。
 
 ## History
@@ -74,3 +77,4 @@
 - 2026-11-29 第 4 段獨立審查：無 CRITICAL／HIGH；MEDIUM-1／2、LOW-2／3 與 maskSinkDSN 白名單進第 5 段。
 - 2026-11-29 第 5 段第 1 輪：先加測試，跑出預期的紅——`TestRunSinkParseErrorMasksDSN` 兩案 stderr 含 `unknown sink scheme in "InfluxDB://127.0.0.1:1/b?token=SECRET"`／`"influxdb:h?token=SECRET"`；`TestMaskSinkDSNMasksAllButCSV` 對 `influxdb:h?token=SECRET` 原樣回傳。情境 4 的 `token=***` 斷言與 `TestRunSinkCSVErrorKeepsReason` 一開始就綠（前者是強化、後者守住 CSV 原因不被吞掉）。修正後完成檢查全綠；`go test -race ./...` 16 個套件全 ok（只有 cmd/ramplio 重跑，其餘 cached）；`go build ./...`、`go vet ./...` ok；`gofmt -l .` 無輸出；golangci-lint 待 CI 確認。
 - 2026-11-29 第 5 段 commit：288d812（fix：sink DSN 白名單與 ParseSink 錯誤）、717e17c（docs：CHANGELOG）。
+- 2026-11-29 第 4 段複審：無 CRITICAL／HIGH；csv 偏離確認可接受；LOW-A 已修（`captureStderr` 改 buffered channel）、LOW-B 不處理。完成檢查重跑全綠。待使用者同意 push 與開 PR。
