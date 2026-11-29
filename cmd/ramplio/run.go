@@ -185,7 +185,7 @@ func newRunCmd() *cobra.Command {
 				shownDSN := maskSinkDSN(dsn)
 				sink, sinkErr := reporter.ParseSink(dsn)
 				if sinkErr != nil {
-					fmt.Fprintf(os.Stderr, "warning: sink %q: %v\n", shownDSN, sinkErr)
+					fmt.Fprintf(os.Stderr, "warning: sink %q: %s\n", shownDSN, sinkParseErrorText(dsn, sinkErr))
 					continue
 				}
 				var writeErr error
@@ -702,13 +702,31 @@ func runURL(url, method string, vus int, duration string, headers []string, body
 	return sum, interrupted, nil
 }
 
-// maskSinkDSN hides credentials in URL-style sink DSNs (influxdb://…?token=)
-// for warnings; a csv:<path> DSN is a local path and is shown unchanged.
+const (
+	csvSinkPrefix = "csv:"
+	// sinkParseErrorMsg replaces reporter.ParseSink's error text for non-CSV
+	// sinks: that text quotes the raw DSN, token included.
+	sinkParseErrorMsg = "無法辨識或格式錯誤的 sink，支援 csv:<路徑>、influxdb(s)://、loki(s)://、otel(s)://"
+)
+
+// maskSinkDSN hides credentials in sink DSNs for warnings. Only a csv:<path>
+// DSN is shown unchanged (a local path is not a secret); everything else —
+// including malformed DSNs such as "influxdb:h?token=…" — is masked as a URL.
 func maskSinkDSN(dsn string) string {
-	if !strings.Contains(dsn, "://") {
+	if strings.HasPrefix(dsn, csvSinkPrefix) {
 		return dsn
 	}
 	return maskURLForDisplay(dsn)
+}
+
+// sinkParseErrorText is what a ParseSink failure prints. A CSV error only
+// carries the file path and the OS reason, so it is kept; any other error may
+// quote the raw DSN and becomes a fixed message.
+func sinkParseErrorText(dsn string, parseErr error) string {
+	if strings.HasPrefix(dsn, csvSinkPrefix) {
+		return parseErr.Error()
+	}
+	return sinkParseErrorMsg
 }
 
 // runRPS drives a rate-mode load test (fixed RPS via token bucket).

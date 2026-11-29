@@ -117,6 +117,64 @@ func TestRunSinkWarningMasksDSN(t *testing.T) {
 
 	assert.Contains(t, stderr, "warning: sink")
 	assert.NotContains(t, stderr, maskTestSecret, "警告不可含 DSN token：%s", stderr)
+	assert.Contains(t, stderr, "token=***", "警告應顯示遮罩後的 DSN")
+}
+
+// 第 5 段 MEDIUM-1：ParseSink 失敗時，錯誤文字本身帶原始 DSN，不可印出。
+func TestRunSinkParseErrorMasksDSN(t *testing.T) {
+	cases := map[string]string{
+		"大寫 scheme": "InfluxDB://127.0.0.1:1/b?token=" + maskTestSecret,
+		"少了 //":     "influxdb:h?token=" + maskTestSecret,
+	}
+	for name, dsn := range cases {
+		t.Run(name, func(t *testing.T) {
+			useHistoryDir(t)
+			target := maskTestURL(t)
+
+			stderr := captureStderr(t, func() {
+				captureStdout(t, func() {
+					_, _, runErr := execRun(t, "--url", target, "-d", "200ms", "--sink", dsn, "--no-tui")
+					require.NoError(t, runErr)
+				})
+			})
+
+			assert.Contains(t, stderr, "warning: sink")
+			assert.NotContains(t, stderr, maskTestSecret, "警告不可含 DSN token：%s", stderr)
+			assert.Contains(t, stderr, "token=***", "警告應顯示遮罩後的 DSN")
+		})
+	}
+}
+
+// csv: 的路徑不是秘密，開檔失敗時保留原因，使用者才知道要修哪裡。
+func TestRunSinkCSVErrorKeepsReason(t *testing.T) {
+	useHistoryDir(t)
+	target := maskTestURL(t)
+	dsn := "csv:" + filepath.Join(t.TempDir(), "missing-dir", "out.csv")
+
+	stderr := captureStderr(t, func() {
+		captureStdout(t, func() {
+			_, _, runErr := execRun(t, "--url", target, "-d", "200ms", "--sink", dsn, "--no-tui")
+			require.NoError(t, runErr)
+		})
+	})
+
+	assert.Contains(t, stderr, "no such file or directory")
+}
+
+// 第 5 段第 2 項：只有 csv: 原樣顯示，其餘一律遮罩（含少了 // 的 DSN）。
+func TestMaskSinkDSNMasksAllButCSV(t *testing.T) {
+	cases := []struct {
+		dsn  string
+		want string
+	}{
+		{"csv:/tmp/out.csv", "csv:/tmp/out.csv"},
+		{"influxdb:h?token=" + maskTestSecret, "influxdb:h?token=***"},
+		{"InfluxDB://h/b?token=" + maskTestSecret, "influxdb://h/b?token=***"},
+		{"loki://u:" + maskTestPassword + "@h:3100", "loki://u:***@h:3100"},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, maskSinkDSN(tc.dsn), tc.dsn)
+	}
 }
 
 // captureStderr collects everything written to os.Stderr while fn runs; the
@@ -127,21 +185,20 @@ func captureStderr(t *testing.T, fn func()) string {
 	require.NoError(t, pipeErr)
 	old := os.Stderr
 	os.Stderr = w
-	var buf bytes.Buffer
-	copied := make(chan struct{})
+	copied := make(chan string)
 	go func() {
+		var buf bytes.Buffer
 		_, _ = io.Copy(&buf, r)
-		close(copied)
-	}()
-	defer func() {
-		os.Stderr = old
-		_ = w.Close()
-		<-copied
 		_ = r.Close()
+		copied <- buf.String()
 	}()
-	fn()
-	os.Stderr = old
-	_ = w.Close()
-	<-copied
-	return buf.String()
+	func() {
+		// Restore and close exactly once, even if fn stops the test early.
+		defer func() {
+			os.Stderr = old
+			_ = w.Close()
+		}()
+		fn()
+	}()
+	return <-copied
 }
