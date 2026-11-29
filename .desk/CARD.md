@@ -3,7 +3,7 @@
 - 分支：`fix/mask-run-url`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/mask-run-url`）
 - 基準：`main` @ cd1a495
 - 規模：一般
-- 狀態：第 4 段複審通過，待使用者同意 push 與開 PR（2026-11-29）
+- 狀態：第 6 段 CI 全綠，待使用者合併（2026-11-29）
 
 ## 規格
 
@@ -72,9 +72,10 @@
 
 - 2026-11-29 開卡，規格經使用者確認。
 - 2026-11-29 第 2 段：新增 `run_mask_test.go`（情境 1–4 共 5 個測試），修前跑 `go test ./cmd/ramplio/... -run 'Masks'` 5 個全紅，原因皆為輸出含 `user:pw@…?token=SECRET`（JUnit testcase name、CSV scenario 欄、兩種 Running 行、`warning: sink "influxdb://127.0.0.1:1/b?token=SECRET" write: …`）。實作後同指令全綠（含既有 7 個 Masks 測試）。
-- 2026-11-29 第 3 段：`go test -race ./...` 16 個套件全 ok；`go build ./...` ok；`go vet ./...` ok；`gofmt -l .` 無輸出；`golangci-lint` 本機未安裝，待 CI 確認。情境 5（baseline／history 不變）由既有 `TestRunSaveBaselineMasksURL`、`TestHistoryMasksURL` 照綠證明。
+- 2026-11-29 第 3 段：`go test -race ./...` 16 個套件全 ok；`go build ./...` ok；`go vet ./...` ok；`gofmt -l .` 無輸出；`golangci-lint` 本機未安裝，待 CI 確認 ✅（PR #5 CI lint pass）。情境 5（baseline／history 不變）由既有 `TestRunSaveBaselineMasksURL`、`TestHistoryMasksURL` 照綠證明。
 - 2026-11-29 commit：c37f69c（fix：run.go＋測試）、40c37b6（docs：CHANGELOG）。
 - 2026-11-29 第 4 段獨立審查：無 CRITICAL／HIGH；MEDIUM-1／2、LOW-2／3 與 maskSinkDSN 白名單進第 5 段。
-- 2026-11-29 第 5 段第 1 輪：先加測試，跑出預期的紅——`TestRunSinkParseErrorMasksDSN` 兩案 stderr 含 `unknown sink scheme in "InfluxDB://127.0.0.1:1/b?token=SECRET"`／`"influxdb:h?token=SECRET"`；`TestMaskSinkDSNMasksAllButCSV` 對 `influxdb:h?token=SECRET` 原樣回傳。情境 4 的 `token=***` 斷言與 `TestRunSinkCSVErrorKeepsReason` 一開始就綠（前者是強化、後者守住 CSV 原因不被吞掉）。修正後完成檢查全綠；`go test -race ./...` 16 個套件全 ok（只有 cmd/ramplio 重跑，其餘 cached）；`go build ./...`、`go vet ./...` ok；`gofmt -l .` 無輸出；golangci-lint 待 CI 確認。
+- 2026-11-29 第 5 段第 1 輪：先加測試，跑出預期的紅——`TestRunSinkParseErrorMasksDSN` 兩案 stderr 含 `unknown sink scheme in "InfluxDB://127.0.0.1:1/b?token=SECRET"`／`"influxdb:h?token=SECRET"`；`TestMaskSinkDSNMasksAllButCSV` 對 `influxdb:h?token=SECRET` 原樣回傳。情境 4 的 `token=***` 斷言與 `TestRunSinkCSVErrorKeepsReason` 一開始就綠（前者是強化、後者守住 CSV 原因不被吞掉）。修正後完成檢查全綠；`go test -race ./...` 16 個套件全 ok（只有 cmd/ramplio 重跑，其餘 cached）；`go build ./...`、`go vet ./...` ok；`gofmt -l .` 無輸出；golangci-lint 待 CI 確認 ✅（PR #5 CI lint pass）。
 - 2026-11-29 第 5 段 commit：288d812（fix：sink DSN 白名單與 ParseSink 錯誤）、717e17c（docs：CHANGELOG）。
 - 2026-11-29 第 4 段複審：無 CRITICAL／HIGH；csv 偏離確認可接受；LOW-A 已修（`captureStderr` 改 buffered channel）、LOW-B 不處理。完成檢查重跑全綠。待使用者同意 push 與開 PR。
+- 2026-11-29 第 6 段：PR #5 CI 全綠（lint pass 21s、test pass 2m41s），待 CI 確認項已打勾。待使用者合併。
