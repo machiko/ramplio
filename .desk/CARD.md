@@ -3,7 +3,7 @@
 - 分支：`fix/vus-hold`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/vus-hold`）
 - 基準：`main` @ 78e3d6f
 - 規模：一般
-- 狀態：第 4 段通過，待使用者同意 push 與開 PR
+- 狀態：第 6 段 CI 全綠，待使用者合併
 
 ## 規格
 
@@ -48,7 +48,7 @@
 
 ### 完成檢查
 
-`go test ./cmd/ramplio/... -run 'VUStages|HoldsTargetVUs|PrintsVUProfile|VerifyUsesVUStages'`（修前紅、修後綠），接著 `go test -race ./...`、`go build ./...`、`go vet ./...`、`gofmt -l .`；golangci-lint 本機沒裝 → 待 CI 確認（避免 gocritic sloppyReassign、govet shadow）。
+`go test ./cmd/ramplio/... -run 'VUStages|HoldsTargetVUs|PrintsVUProfile|VerifyUsesVUStages'`（修前紅、修後綠），接著 `go test -race ./...`、`go build ./...`、`go vet ./...`、`gofmt -l .`；golangci-lint 本機沒裝 → 待 CI 確認 ✅ PR #7 CI lint pass（避免 gocritic sloppyReassign、govet shadow）。
 
 ## Decisions
 
@@ -65,3 +65,4 @@
 - 2026-11-30 開卡，規格經使用者確認。
 - 2026-11-30 第 2 段：先寫 `vuprofile_test.go`（情境 1–6）並放舊行為 stub，RED：情境 1/2/3 得單段、情境 4 窗內最大 6 VU、情境 5/6 失敗；實作 `vuStages`／`vuProfileLine`，runURL 與 verify 改用，CHANGELOG [Unreleased] 修正一條。第 3 段：完成檢查綠；`go test -race ./...`、`go build ./...`、`go vet ./...` 全過，`gofmt -l .` 無輸出。
 - 2026-11-30 第 4 段：獨立審查無 CRITICAL／HIGH。第 5 段第 1 輪：只修 MEDIUM-1（情境 4 停留 50ms）；暫改 `vuStages` 為單段舊行為 → `TestRunURLHoldsTargetVUs` 紅（expected 10、actual 6），還原後 `go test -race -count=5`（四個測試）5 輪全綠、`go vet ./...` 通過、`gofmt -l .` 無輸出。golangci-lint 待 CI 確認。
+- 2026-11-30 第 6 段：PR #7 CI 全綠（lint pass 21s、test pass 2m39s），golangci-lint 待 CI 確認項打勾；待使用者合併。
