@@ -224,6 +224,12 @@ func TestDiscoverPreflightSendsHeadersThenProbes(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "容量報告")
+	// The first request must be the preflight, not just the probe's own first
+	// request carrying the same headers.
+	passAt, probeAt := strings.Index(out, "預檢通過"), strings.Index(out, "正在探測")
+	require.GreaterOrEqual(t, passAt, 0, "要先印預檢結果：\n%s", out)
+	require.GreaterOrEqual(t, probeAt, 0, "要有探測：\n%s", out)
+	assert.Less(t, passAt, probeAt, "預檢要在探測之前")
 	reqs := srv.requests()
 	require.GreaterOrEqual(t, len(reqs), 2, "預檢 1 發之後要有探測流量")
 	first := reqs[0]
