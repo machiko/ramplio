@@ -3,7 +3,7 @@
 - 分支：`fix/error-preflight-ux`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/error-preflight-ux`）
 - 基準：`main` @ 0edb8ca
 - 規模：一般
-- 狀態：第 2、3 段完成（2026-11-30），待第 4 段獨立審查
+- 狀態：第 5 段第 1 輪修正完成（2026-11-30），待第 4 段複審
 
 ## 規格
 
@@ -79,6 +79,9 @@
 - 2026-11-30 沒收到回應的措辭：逾時印「⚠ 預檢逾時：8s 內沒有回應（目標：…），照樣開始測試」；其他沒回應（例如 conn_reset）不寫「逾時」，印「⚠ 預檢沒有收到回應（<錯誤類別>，目標：…），照樣開始測試」。`printPreflightBreakdown` 只在有狀態碼時呼叫，移除「無回應」分支。
 - 2026-11-30 discover 預檢放在寫入守門之後、印「容許值」之前，預檢輸出後補一個空行；`--save-scenario` 的本機檔案檢查仍在預檢之前（不用網路就能擋的先擋）。
 - 2026-11-30 既有測試不需調整請求數：可連線 discover 的既有斷言都是「大於 1」，寫入型擋下的「恰好 1」走 blockWrite、沒變。
+- 2026-11-30 第 5 段 M1：`preflightOnce` 在送完請求後檢查**呼叫端**的 ctx（不是預檢自己的逾時 ctx），已取消就回傳 `預檢被中斷：%w` 包住 `ctx.Err()`，不分類、不印任何結果。`runDiscover` 沒有另加「預檢後檢查 ctx」：預檢回錯誤就直接 return，等效且不重複；預檢回 nil 到開始探測之間被中斷的極短窗口，交給既有的 interrupted 處理（不存歷史、`--save-scenario` 拒寫；`--save-baseline` 仍照既有行為寫出部分結果，不在本卡範圍）。blockWrite 與 run 走同一函式，一併受益；單一入口寫入型被中斷時因此改為 exit 1（原本會印未回應訊息再 exit 0）。
+- 2026-11-30 第 5 段 M2、M3、L1：這三項是補測試覆蓋，實作已符合，測試加上時就是綠（不是修 bug）。M2(a) 用 POST＋`--allow-write`＋`-H`＋`--body`，同時涵蓋「加了 --allow-write 的寫入型先預檢再探測」。
+- 2026-11-30 第 5 段 L2、L3：`preflightTimeout` 註解標明不可平行測試；CHANGELOG 補旗標錯誤的輸出順序與無 `Error:` 前綴，另補一句預檢期間 Ctrl-C 不探測不寫檔（M1 的對外行為）。
 
 ## History
 
@@ -86,3 +89,6 @@
 - 2026-11-30 第 2 段：先抽 `execute`、`preflightTimeout` 改 var（純重構），新增 `errorux_test.go`（6 個測試）。修前跑完成檢查：情境 1 紅（「預檢失敗」出現 2 次——`Error: 預檢失敗…` 與 main 那行——且含整頁 `Usage:`）；情境 3 discover／單一入口兩個子案例紅（輸出含「（確定要照跑可加 --no-preflight 略過這項檢查）」）；情境 4 兩個測試紅（`An error is expected but got nil`，連不上仍探測並 exit 0）；情境 7 紅（輸出 `✓ 預檢通過：…（無回應，總共 301ms）` 加全「—」的連線分解、不含「逾時」）；情境 2 一開始就綠（防退步）。實作後同指令全綠。
 - 2026-11-30 第 3 段：`go test -race ./...` 16 個套件全 ok（cmd/ramplio 120s）；`go build ./...` ok；`go vet ./...` ok；`gofmt -l .` 無輸出；golangci-lint 本機未安裝，待 CI 確認。情境 5、6 由既有 discover／smartentry 測試照綠證明（`TestRootWriteMethodOnlyPreflights`、`TestDiscoverWriteMethodRequiresAllowWrite` 仍是恰好 1 發）。端到端用新編 binary 重跑 Context 4 個指令：run／discover POST／discover GET 連 127.0.0.1:1 都只印一次「預檢失敗」、無 Usage、exit 1，discover 不提 `--no-preflight`、沒產生 `.ramplio`；`ramplio http://127.0.0.1:1/` exit 1 不探測；`run --url http://10.255.255.1/` 印「⚠ 預檢逾時：8s 內沒有回應」；`run --nonexistent-flag` 仍有 Usage。
 - 2026-11-30 commit：9596805（fix：main／preflight／discover＋測試）、2f54e77（docs：CHANGELOG）。
+- 2026-11-30 第 4 段獨立審查：無 CRITICAL／HIGH；M1–M3、L1–L3 進第 5 段。
+- 2026-11-30 第 5 段第 1 輪：先加 6 個測試。M1 兩個紅、原因符合預期：`TestPreflightCanceledReturnsError` 得到 `An error is expected but got nil`；`TestDiscoverCanceledDuringPreflightWritesNothing` 輸出「⚠ 預檢沒有收到回應（other，…），照樣開始測試」後接「正在探測吞吐容量…」與容量報告，回傳 nil。M2(a)(b)、M3、L1 加上即綠。修正後完成檢查加新測試全綠（含既有 `TestSaveScenarioRefusesInterrupted*`）；`go test -race ./...` 16 個套件全 ok（cmd/ramplio 重跑 122s，其餘 cached）；`go build ./...`、`go vet ./...` ok；`gofmt -l .` 無輸出；golangci-lint 待 CI 確認。
+- 2026-11-30 第 5 段 commit：ca50cd6（fix：preflight 中斷＋測試＋註解）、9c0a583（docs：CHANGELOG）。
