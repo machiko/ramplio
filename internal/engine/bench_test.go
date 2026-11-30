@@ -145,6 +145,9 @@ func (c *benchController) LoadBaseline(_ []byte) (dashboard.BaselineInfo, error)
 func (c *benchController) ClearBaseline()                                  {}
 func (c *benchController) BaselineMeta() *dashboard.BaselineInfo           { return nil }
 func (c *benchController) StartDiscover(_ dashboard.DiscoverRequest) error { return nil }
+func (c *benchController) ParseTarget(_ string) (dashboard.TargetPreview, error) {
+	return dashboard.TargetPreview{}, nil
+}
 func (c *benchController) DiscoverProgress() ([]dashboard.DiscoverProbeSnap, *dashboard.DiscoverResultSnap, *dashboard.DiscoverCurrentSnap, []int, bool) {
 	return nil, nil, nil, nil, false
 }

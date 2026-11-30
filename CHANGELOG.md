@@ -11,6 +11,7 @@ Ramplio 的所有重要變更都記錄於此。
 - **儀表板 `--dashboard-host`**: 指定綁定位址，預設 `127.0.0.1`。啟動時印出並自動開啟 `http://127.0.0.1:<port>/`（綁 `0.0.0.0`／`::` 時一律印 `127.0.0.1`），有 token 時網址帶 `?token=`。
 - **儀表板自動留存與跟上次比較**: 「快速測試（URL，VU／rate）」與「探測上限」跑完會照 CLI 的規則存進 `.ramplio/runs/`。判斷同一個目標的 key 跟 `run --url`／`discover` 共用，所以 CLI 跟儀表板的紀錄互通。結果頁會自動出現「跟上一次比」卡片，探測結果頁也新增比較卡。手動上傳的 baseline 優先。被停止的測試不存；`--no-history` 時不存也不比。guided 與情境模式不做自動留存。
 - **結果頁「下載 HTML 報告」按鈕**: 接到原本就有的 `/api/report`，有 token 時也能下載。
+- **儀表板首頁貼網址或 curl 就能跑**: 首頁最上方多了一個輸入框，可以貼網址或 DevTools「Copy as cURL」的整段 curl，按「解析」會顯示方法、遮罩過的網址、header 名稱（值顯示 `***`）、body 位元組數與解析警告。header、body 可以展開編輯，直接貼網址時也能手動補。按「快速測試」或「探測容量上限」會把方法、網址、header、body 帶進對應的設定頁。原本的入口移到下方「其他方式」。快速測試的方法選單補上 PATCH、HEAD；探測上限也能選方法並送出 header、body。
 
 ### 修正
 - **開了 `--dashboard-token` 整頁就壞**: 前端的 API 呼叫和 WebSocket 原本都不帶 token，全部回 401，WebSocket 每 2 秒重連一次。現在開頁時從 `?token=` 讀出 token，存進分頁的 sessionStorage，再從網址列抹掉。之後所有請求都帶 `Authorization: Bearer`，WebSocket 帶 `?token=`，重新整理後仍然有效。
@@ -23,6 +24,10 @@ Ramplio 的所有重要變更都記錄於此。
 - **對外開放必須設 token**: `--dashboard-host` 不是 loopback 又沒給 `--dashboard-token` 時拒絕啟動，exit 非 0，訊息會提示加 `--dashboard-token`。這跟 `--allow-write` 一樣是 fail-closed。
 - **擋跨站請求**: `/ws` 與所有 POST／DELETE 的 `/api/*` 都要過同源守門。`Sec-Fetch-Site` 不是 `same-origin`／`none`，或 `Origin` 跟連線的 host 不同（含 `Origin: null`）時回 403，帶了正確 token 也一樣。**沒設 token 時，POST／DELETE 必須帶同源的 `Origin`**，所以直接用 curl 或腳本呼叫 `/api/run` 之類的端點會被拒絕；要用腳本控制請設 `--dashboard-token`，並帶 `Authorization: Bearer`（不必帶 Origin）。各 API 原本的 Content-Type 契約不變。
 - **擋 DNS rebinding**: 綁 loopback 時（預設），所有路由（`/`、`/ws`、全部 `/api/*`，GET 也一樣）只接受 `Host` 為 `localhost`、`127.0.0.1`（或其他 loopback IP）、`[::1]` 的請求，其他一律 403。用自訂主機名稱指向本機的連法（例如 `/etc/hosts` 裡的 `myapp.test`）會被拒絕，請改用上面三種網址。綁其他位址（必定有 token）時不檢查 Host。
+- **儀表板的寫入型壓測要勾選確認**: 方法不是 GET／HEAD／OPTIONS，或 header 帶 `X-HTTP-Method-Override` 這類方法覆寫時，畫面會顯示警告，要勾「我了解這會對目標送出大量寫入請求，可能改動資料」才能開跑。後端也強制檢查：`/api/run`、`/api/discover` 收到寫入型請求但沒帶 `"allow_write": true` 時回 400，一個請求都不送。「帶我設定」（guided）也一樣：精靈的方法是寫入型（例如「結帳／下單」情境預設的 POST）時要勾選確認，後端同樣檢查。直接用腳本對 `/api/run` 送 POST／PUT／DELETE（含帶 `profile` 的 guided 請求）的人要補上這個欄位。查詢參數 `?_method=` 或 form body 的 `_method` 不在判定範圍內，跟 CLI 相同。
+- **儀表板會驗證 header 格式**: 快速測試與探測上限送出的 header，名稱必須是合法的 HTTP token（不能有空白、冒號、中文），值不能含換行或控制字元，名稱不分大小寫不能重複；不合格回 400，訊息只提 header 名稱、不回顯值。網址也只接受 `http://`、`https://`。
+- **儀表板 API 的錯誤碼與大小上限**: `/api/run`、`/api/discover` 的驗證錯誤與寫入守門改回 400（以前一律 409）；「已在執行中」仍是 409。`/api/run`、`/api/discover` 與新的 `/api/parse-target` 的 request body 上限 1 MiB，超過回 413。
+- **儀表板的「跟上一次比」會分帳號**: 快速測試與探測上限判斷同一個目標時，會帶入方法、header、body 的指紋（跟 CLI 相同），同網址但不同 `Authorization` 的測試不再互相比較。header 值與 body 不會出現在 `/ws`、`/api/status`、紀錄檔與伺服器 log。
 - **設了 token 時，`/api/status` 與 `/api/report` 也要 token**: 以前這兩個唯讀端點不檢查 token，同網段的人讀得到最近一次的結果與報告。現在跟其他 API 一樣，要帶 `Authorization: Bearer` 或 `?token=`。沒設 token 時不變。
 
 ---

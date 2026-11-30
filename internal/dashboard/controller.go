@@ -5,6 +5,7 @@
 package dashboard
 
 import (
+	"errors"
 	"io"
 
 	"github.com/machiko/ramplio/v3/internal/reporter"
@@ -32,6 +33,33 @@ type RunRequest struct {
 	Profile          *GuidedProfile `json:"profile,omitempty"`
 	OverrideVUs      int            `json:"override_vus,omitempty"`
 	OverrideDuration string         `json:"override_duration,omitempty"`
+	// Headers/Body 隨每個請求送出(URL 模式);值可能是憑證,不得廣播或寫進紀錄。
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    string            `json:"body,omitempty"`
+	// AllowWrite 是使用者勾選的寫入確認;寫入型請求(非 GET/HEAD/OPTIONS
+	// 或帶方法覆寫 header)沒有它時,controller 必須拒絕且不送出任何請求。
+	AllowWrite bool `json:"allow_write,omitempty"`
+}
+
+// ErrInvalidRequest 標記使用者輸入錯誤(驗證失敗、寫入守門、無法解析):
+// handler 以 errors.Is 對應 400;其他錯誤(例如已在執行中)維持 409。
+var ErrInvalidRequest = errors.New("輸入有誤")
+
+// TargetPreview 是 /api/parse-target 的解析結果。URL 與 Headers 是原始值,
+// 供前端帶入編輯(瀏覽器本來就持有這些值,端點受同源+token 保護);
+// 畫面顯示一律用 DisplayURL 與遮罩過的 header。
+type TargetPreview struct {
+	Method     string            `json:"method"`
+	URL        string            `json:"url"`
+	DisplayURL string            `json:"display_url"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Body       string            `json:"body,omitempty"`
+	BodyBytes  int               `json:"body_bytes"`
+	Warnings   []string          `json:"warnings,omitempty"`
+	// IsWrite 是寫入判定(非 GET/HEAD/OPTIONS,或帶方法覆寫 header)。
+	IsWrite bool `json:"is_write"`
+	// Uncertain 表示 curl 有無法重現的部分;前端比照寫入要求勾選確認。
+	Uncertain bool `json:"uncertain"`
 }
 
 // RunResult holds aggregate metrics after a test completes.
@@ -77,10 +105,14 @@ type ScenarioMeta struct {
 
 // DiscoverRequest describes a capacity discovery run started from the web UI.
 type DiscoverRequest struct {
-	URL           string `json:"url"`
-	Tolerance     string `json:"tolerance"`      // e.g. "2s", "500ms"; defaults to "2s"
-	MaxRPS        int    `json:"max_rps"`        // default 500
-	ProbeDuration string `json:"probe_duration"` // e.g. "15s"; default "15s"
+	URL           string            `json:"url"`
+	Method        string            `json:"method,omitempty"` // 預設 GET(有 body 時 POST,與 CLI 相同)
+	Headers       map[string]string `json:"headers,omitempty"`
+	Body          string            `json:"body,omitempty"`
+	AllowWrite    bool              `json:"allow_write,omitempty"`
+	Tolerance     string            `json:"tolerance"`      // e.g. "2s", "500ms"; defaults to "2s"
+	MaxRPS        int               `json:"max_rps"`        // default 500
+	ProbeDuration string            `json:"probe_duration"` // e.g. "15s"; default "15s"
 }
 
 // DiscoverProbeSnap is a single probe result pushed over WebSocket.
@@ -147,6 +179,9 @@ type Controller interface {
 	// StartDiscover launches a capacity discovery probe in the background.
 	// Returns an error if a test is already running or if req is invalid.
 	StartDiscover(req DiscoverRequest) error
+	// ParseTarget 把首頁貼上的網址或 curl 解析成預覽;無法解析時回包住
+	// ErrInvalidRequest 的錯誤(訊息是給使用者看的中文,不含 header 值)。
+	ParseTarget(input string) (TargetPreview, error)
 	// DiscoverProgress returns accumulated probe results, the final result (non-nil when done),
 	// the currently running probe (non-nil while a probe is in progress), the planned probe
 	// sequence, and whether the controller is currently in discover mode.

@@ -285,6 +285,23 @@ address bar. Without a token, state-changing API calls are only accepted from
 the dashboard page itself (same-origin); scripts should set a token and send
 `Authorization: Bearer <token>`.
 
+**Paste a URL or a curl to start.** The box at the top of the home page takes
+a URL or a whole curl command (DevTools "Copy as cURL"). Press 解析 (Parse) to
+see the method, the masked URL, header names (values shown as `***`) and the
+body size; you can expand the editor to change the method, headers and body.
+Then pick 快速測試 (quick test) or 探測容量上限 (capacity discovery); the
+request is carried into that setup page. Requests that may change data — any
+method other than GET/HEAD/OPTIONS, or a method-override header such as
+`X-HTTP-Method-Override` — need the confirmation box ticked before either
+button works. The server enforces the same rule: `/api/run` and
+`/api/discover` return 400 without `"allow_write": true` and send nothing. The
+guided wizard (帶我設定) follows the same rule — its checkout-like scenario
+defaults to POST and needs the box ticked. Like the CLI, the check only looks at
+the method and method-override headers: a `?_method=` query parameter or a
+`_method` field in a form body is not detected, so confirm such targets yourself.
+Header values and bodies never appear in the live stream, `/api/status`,
+run records or the server log.
+
 The dashboard shows RPS, latency percentiles (p50/p90/p99), error rate, and
 active VU count as time-series charts. No extra software required — it is served
 directly by the Ramplio binary.
