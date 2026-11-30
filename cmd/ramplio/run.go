@@ -175,20 +175,17 @@ func newRunCmd() *cobra.Command {
 				thresholdMsg = checkThresholds(sum, thresholds)
 			}
 
+			// The name ends up in sinks, JUnit, baseline and history files, which
+			// outlive the terminal: a URL fallback never carries credentials.
 			scenarioName := strings.TrimSuffix(scenarioFile, filepath.Ext(scenarioFile))
 			if scenarioName == "" {
-				scenarioName = url
-			}
-			// Saved files outlive the terminal: the identity written into
-			// baseline and history files never carries URL credentials.
-			savedName := scenarioName
-			if scenarioFile == "" {
-				savedName = maskURLForDisplay(url)
+				scenarioName = maskURLForDisplay(url)
 			}
 			for _, dsn := range sinkDSNs {
+				shownDSN := maskSinkDSN(dsn)
 				sink, sinkErr := reporter.ParseSink(dsn)
 				if sinkErr != nil {
-					fmt.Fprintf(os.Stderr, "warning: sink %q: %v\n", dsn, sinkErr)
+					fmt.Fprintf(os.Stderr, "warning: sink %q: %s\n", shownDSN, sinkParseErrorText(dsn, sinkErr))
 					continue
 				}
 				var writeErr error
@@ -198,20 +195,16 @@ func newRunCmd() *cobra.Command {
 					writeErr = sink.Write(sum, scenarioName)
 				}
 				if writeErr != nil {
-					fmt.Fprintf(os.Stderr, "warning: sink %q write: %v\n", dsn, writeErr)
+					fmt.Fprintf(os.Stderr, "warning: sink %q write: %v\n", shownDSN, writeErr)
 				}
 				// CsvSink 的 close 是寫入側(檔案可能不完整),錯誤必須可見
 				if cerr := sink.Close(); cerr != nil {
-					fmt.Fprintf(os.Stderr, "warning: sink %q close: %v\n", dsn, cerr)
+					fmt.Fprintf(os.Stderr, "warning: sink %q close: %v\n", shownDSN, cerr)
 				}
 			}
 
 			if outputFile != "" {
-				name := strings.TrimSuffix(scenarioFile, filepath.Ext(scenarioFile))
-				if name == "" {
-					name = url
-				}
-				if saveErr := saveResults(outputFile, sum, name, thresholdMsg); saveErr != nil {
+				if saveErr := saveResults(outputFile, sum, scenarioName, thresholdMsg); saveErr != nil {
 					fmt.Fprintf(os.Stderr, "warning: could not save results: %v\n", saveErr)
 				} else {
 					fmt.Printf("Results saved to %s\n", outputFile)
@@ -219,7 +212,7 @@ func newRunCmd() *cobra.Command {
 			}
 
 			if baselineFile != "" {
-				b := baseline.FromSummary(sum, savedName)
+				b := baseline.FromSummary(sum, scenarioName)
 				b.GitCommit = currentGitCommit()
 				writeBaselineFile(os.Stdout, os.Stderr, baselineFile, b)
 			}
@@ -232,7 +225,7 @@ func newRunCmd() *cobra.Command {
 			if !noHistory && !interrupted {
 				rep := reporter.SummaryToReport(sum)
 				rec := history.Record{
-					Baseline: baseline.FromSummary(sum, savedName),
+					Baseline: baseline.FromSummary(sum, scenarioName),
 					Kind:     history.KindRun,
 					TargetKey: runTargetKey(runLoad{
 						ScenarioFile: scenarioFile, Method: method, URL: url,
@@ -704,9 +697,36 @@ func runURL(url, method string, vus int, duration string, headers []string, body
 		Executor: protocols.NewHTTPExecutor(httpCfg),
 	}, col)
 
-	fmt.Printf("Running %d VUs for %s → %s %s\n\n", vus, duration, req.Method, url)
+	fmt.Printf("Running %d VUs for %s → %s %s\n\n", vus, duration, req.Method, maskURLForDisplay(url))
 	sum, interrupted := watchRamp(eng, col, noTUI)
 	return sum, interrupted, nil
+}
+
+const (
+	csvSinkPrefix = "csv:"
+	// sinkParseErrorMsg replaces reporter.ParseSink's error text for non-CSV
+	// sinks: that text quotes the raw DSN, token included.
+	sinkParseErrorMsg = "無法辨識或格式錯誤的 sink，支援 csv:<路徑>、influxdb(s)://、loki(s)://、otel(s)://"
+)
+
+// maskSinkDSN hides credentials in sink DSNs for warnings. Only a csv:<path>
+// DSN is shown unchanged (a local path is not a secret); everything else —
+// including malformed DSNs such as "influxdb:h?token=…" — is masked as a URL.
+func maskSinkDSN(dsn string) string {
+	if strings.HasPrefix(dsn, csvSinkPrefix) {
+		return dsn
+	}
+	return maskURLForDisplay(dsn)
+}
+
+// sinkParseErrorText is what a ParseSink failure prints. A CSV error only
+// carries the file path and the OS reason, so it is kept; any other error may
+// quote the raw DSN and becomes a fixed message.
+func sinkParseErrorText(dsn string, parseErr error) string {
+	if strings.HasPrefix(dsn, csvSinkPrefix) {
+		return parseErr.Error()
+	}
+	return sinkParseErrorMsg
 }
 
 // runRPS drives a rate-mode load test (fixed RPS via token bucket).
@@ -737,7 +757,7 @@ func runRPS(url, method string, targetRPS int, duration string, headers []string
 		Executor: protocols.NewHTTPExecutor(httpCfg),
 	}, col)
 
-	fmt.Printf("Running rate mode: %d req/s for %s → %s %s\n", targetRPS, duration, req.Method, url)
+	fmt.Printf("Running rate mode: %d req/s for %s → %s %s\n", targetRPS, duration, req.Method, maskURLForDisplay(url))
 	fmt.Printf("%s\n\n", rateProfileLine(targetRPS, rampDur, holdDur))
 	sum, interrupted := watchRamp(eng, col, noTUI)
 	return sum, interrupted, nil
