@@ -117,7 +117,7 @@ func TestRunURLHoldsTargetVUs(t *testing.T) {
 		dur      = 2 * time.Second
 		winFrom  = 600 * time.Millisecond // 爬升 200ms 之後留足餘裕
 		winTo    = dur / 2                // 時間過半
-		holdTime = 20 * time.Millisecond
+		holdTime = 50 * time.Millisecond
 	)
 	useHistoryDir(t)
 	useFakeLive(t, false, nil)
