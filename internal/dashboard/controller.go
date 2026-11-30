@@ -62,6 +62,46 @@ type TargetPreview struct {
 	Uncertain bool `json:"uncertain"`
 }
 
+// PreflightRequest 是 /api/preflight 的輸入:開跑前對目標送 1 個真實請求。
+// Headers/Body 照實送出(值可能是憑證,不得出現在回應或紀錄);寫入型請求
+// 沒有 AllowWrite 時 controller 必須拒絕且不送出任何請求。
+type PreflightRequest struct {
+	URL        string            `json:"url"`
+	Method     string            `json:"method"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Body       string            `json:"body,omitempty"`
+	AllowWrite bool              `json:"allow_write,omitempty"`
+}
+
+// 預檢結果分類(PreflightReport.Outcome)。
+const (
+	PreflightPass        = "pass"        // 收到 HTTP 回應(任何狀態碼)
+	PreflightNoResponse  = "no_response" // 連得上但沒有回應(逾時/被重設),可以照跑
+	PreflightUnreachable = "unreachable" // DNS/拒絕連線/TLS,連不上
+)
+
+// PreflightReport 是 /api/preflight 的回應。只放遮罩過的網址與量測數字,
+// 不放 header 值、body 或原始錯誤字串(Go 的錯誤字串會帶出完整網址)。
+type PreflightReport struct {
+	Outcome    string `json:"outcome"`
+	Method     string `json:"method"`
+	DisplayURL string `json:"display_url"`
+	StatusCode int    `json:"status_code,omitempty"`
+	TotalMs    int64  `json:"total_ms"`
+	DNSMs      int64  `json:"dns_ms"`
+	ConnectMs  int64  `json:"connect_ms"`
+	TLSMs      int64  `json:"tls_ms"`
+	TTFBMs     int64  `json:"ttfb_ms"`
+	// Reused 表示沿用既有連線(DNS/連線/TLS 為 0 是因為沒有發生)。
+	Reused    bool   `json:"reused,omitempty"`
+	ErrorKind string `json:"error_kind,omitempty"`
+	TimeoutMs int64  `json:"timeout_ms"`
+	// Title/Cause/Action 是連不上時的白話說明(與 CLI 同一份文案)。
+	Title  string `json:"title,omitempty"`
+	Cause  string `json:"cause,omitempty"`
+	Action string `json:"action,omitempty"`
+}
+
 // RunResult holds aggregate metrics after a test completes.
 type RunResult struct {
 	Total    int64   `json:"total"`
@@ -182,6 +222,9 @@ type Controller interface {
 	// ParseTarget 把首頁貼上的網址或 curl 解析成預覽;無法解析時回包住
 	// ErrInvalidRequest 的錯誤(訊息是給使用者看的中文,不含 header 值)。
 	ParseTarget(input string) (TargetPreview, error)
+	// Preflight 對目標送 1 個真實請求並回傳結構化結果;不動執行狀態,壓測
+	// 進行中也能呼叫。輸入錯誤或寫入守門回包住 ErrInvalidRequest 的錯誤。
+	Preflight(req PreflightRequest) (PreflightReport, error)
 	// DiscoverProgress returns accumulated probe results, the final result (non-nil when done),
 	// the currently running probe (non-nil while a probe is in progress), the planned probe
 	// sequence, and whether the controller is currently in discover mode.

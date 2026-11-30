@@ -43,6 +43,15 @@ type mockController struct {
 	parseErr       error
 	discoverCalled []dashboard.DiscoverRequest
 	discoverErr    error
+
+	preflightCalled []dashboard.PreflightRequest
+	preflightReport dashboard.PreflightReport
+	preflightErr    error
+}
+
+func (m *mockController) Preflight(req dashboard.PreflightRequest) (dashboard.PreflightReport, error) {
+	m.preflightCalled = append(m.preflightCalled, req)
+	return m.preflightReport, m.preflightErr
 }
 
 func (m *mockController) ParseTarget(input string) (dashboard.TargetPreview, error) {
@@ -730,6 +739,7 @@ func TestOrigin_AllStateChangingRoutesGuarded(t *testing.T) {
 		{http.MethodPost, "/api/discover"},
 		{http.MethodPost, "/api/baseline"},
 		{http.MethodPost, "/api/parse-target"},
+		{http.MethodPost, "/api/preflight"},
 		{http.MethodDelete, "/api/baseline"},
 	}
 	for _, r := range routes {
@@ -741,6 +751,7 @@ func TestOrigin_AllStateChangingRoutesGuarded(t *testing.T) {
 			assert.False(t, ctrl.stopCalled)
 			assert.False(t, ctrl.clearBaselineCalled)
 			assert.Nil(t, ctrl.loadBaselineRaw)
+			assert.Empty(t, ctrl.preflightCalled)
 		})
 	}
 }

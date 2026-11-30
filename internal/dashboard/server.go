@@ -146,6 +146,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/discover", s.guardOrigin(s.requireToken(s.handleDiscover)))
 	mux.HandleFunc("/api/baseline", s.guardOrigin(s.requireToken(s.handleBaseline)))
 	mux.HandleFunc("/api/parse-target", s.guardOrigin(s.requireToken(s.handleParseTarget)))
+	mux.HandleFunc("/api/preflight", s.guardOrigin(s.requireToken(s.handlePreflight)))
 
 	// ReadHeaderTimeout guards against slowloris-style header stalls. Read/Write
 	// timeouts are deliberately omitted: /ws streams metrics on a long-lived
@@ -220,7 +221,7 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// maxRequestBytes 是 /api/run、/api/discover、/api/parse-target 的 request body 上限:
+// maxRequestBytes 是 /api/run、/api/discover、/api/parse-target、/api/preflight 的 request body 上限:
 // 一段 curl 或一個 API body 遠小於此,上限防止誤貼大檔佔用記憶體。
 const maxRequestBytes = 1 << 20
 
@@ -275,6 +276,31 @@ func (s *Server) handleParseTarget(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(preview)
+}
+
+// handlePreflight 對目標送 1 個真實請求並回傳結構化結果。連不上也回 200
+// (預檢本身成功執行);輸入錯誤或寫入守門 → 400。不寫任何 log。
+func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req PreflightRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	report, err := s.ctrl.Preflight(req)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, ErrInvalidRequest) {
+			status = http.StatusBadRequest
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(report)
 }
 
 // maxBaselineBytes 是上傳 baseline 的大小上限;正常快照僅數 KB,

@@ -1712,6 +1712,33 @@
     .target-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .btn-run.btn-secondary { background: var(--elevated); color: var(--text); border: 1px solid var(--border); }
     .carried-req { margin: -6px 0 14px; display: flex; flex-direction: column; gap: 4px; }
+    /* 預檢面板(卡 G2b):綠＝通過、黃＝連得上但沒回應、紅＝連不上 */
+    .preflight { margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; }
+    .preflight-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .btn-preflight {
+      height: 32px; padding: 0 14px;
+      background: var(--elevated); color: var(--text);
+      border: 1px solid var(--border); border-radius: var(--radius);
+      font-size: 13px; cursor: pointer; transition: border-color 0.15s;
+    }
+    .btn-preflight:hover:not(:disabled) { border-color: var(--accent); }
+    .btn-preflight:disabled { opacity: 0.5; cursor: not-allowed; }
+    .preflight-hint { font-size: 12px; color: var(--muted); }
+    .preflight-result {
+      border-radius: var(--radius); padding: 10px 12px; font-size: 13px;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .pf-pass        { background: rgba(129, 201, 149, 0.08); border: 1px solid rgba(129, 201, 149, 0.35); }
+    .pf-no_response { background: rgba(253, 214, 99, 0.08);  border: 1px solid rgba(253, 214, 99, 0.35); }
+    .pf-unreachable { background: rgba(242, 139, 130, 0.08); border: 1px solid rgba(242, 139, 130, 0.4); }
+    .pf-pass .pf-title        { color: var(--green); }
+    .pf-no_response .pf-title { color: var(--amber); }
+    .pf-unreachable .pf-title { color: var(--red); }
+    .pf-title { font-weight: 600; }
+    .pf-meta { font-size: 12px; color: var(--muted); font-family: var(--font-mono); word-break: break-all; }
+    .result-actions .btn-again + .btn-again { margin-left: 10px; }
+    .btn-again.btn-again--secondary { background: var(--elevated); color: var(--text); border: 1px solid var(--border); }
+    .rerun-hint { font-size: 12px; color: var(--amber); margin-right: 12px; }
     .home-prompt {
       font-size: 15px;
       font-weight: 500;
@@ -1897,6 +1924,8 @@
           ⚠ {{ target.uncertain ? '這段 curl 有無法完整重現的部分，送出的請求可能與原指令不同，甚至會改動資料。' : '這是寫入型請求，壓測會對目標送出大量寫入。' }}
           <label><input type="checkbox" v-model="target.allowWrite" /> 我了解這會對目標送出大量寫入請求，可能改動資料</label>
         </div>
+        <preflight-panel :state="pf.home" :can-run="canPreflight('home')" :hint="preflightHint('home')"
+                         @run="runPreflight('home')"></preflight-panel>
         <div class="target-actions">
           <button class="btn-run" @click="launchFromHome('url')" :disabled="!canLaunchFromHome">⚡ 快速測試</button>
           <button class="btn-run btn-secondary" @click="launchFromHome('discover')" :disabled="!canLaunchFromHome">📈 探測容量上限</button>
@@ -1991,6 +2020,8 @@
               ⚠ {{ form.method }} 或帶入的 Header 可能會改動資料。
               <label><input type="checkbox" v-model="form.allowWrite" /> 我了解這會對目標送出大量寫入請求，可能改動資料</label>
             </div>
+            <preflight-panel :state="pf.url" :can-run="canPreflight('url')" :hint="preflightHint('url')"
+                             @run="runPreflight('url')"></preflight-panel>
             <!-- 與基準比較(選填):上傳 --save-baseline 產生的快照 -->
             <div class="baseline-row">
               <template v-if="baselineInfo">
@@ -2010,7 +2041,7 @@
               </template>
             </div>
             <button type="submit" class="btn-run" :disabled="submitting || (quickNeedsConfirm && !form.allowWrite)">
-              {{ submitting ? 'Starting…' : '▶  Run Test' }}
+              {{ submitting ? 'Starting…' : (pf.url.forceRun ? '⚠  預檢連不上，仍要開跑' : '▶  Run Test') }}
             </button>
           </form>
           <div v-if="formError" class="error-msg">{{ formError }}</div>
@@ -2197,6 +2228,8 @@
             ⚠ {{ discoverForm.method }} 或帶入的 Header 可能會改動資料。
             <label><input type="checkbox" v-model="discoverForm.allowWrite" /> 我了解這會對目標送出大量寫入請求，可能改動資料</label>
           </div>
+          <preflight-panel :state="pf.discover" :can-run="canPreflight('discover')" :hint="preflightHint('discover')"
+                           @run="runPreflight('discover')"></preflight-panel>
           <div class="field-row">
             <div class="field">
               <div class="field-label-row"><label>可接受回應時間</label></div>
@@ -2215,7 +2248,7 @@
             </div>
           </div>
           <button class="btn-run" :disabled="submitting || !discoverForm.url || (discoverNeedsConfirm && !discoverForm.allowWrite)" @click="startDiscover">
-            {{ submitting ? 'Starting…' : '⚡  開始探測' }}
+            {{ submitting ? 'Starting…' : (pf.discover.forceRun ? '⚠  預檢連不上，仍要開跑' : '⚡  開始探測') }}
           </button>
           <div v-if="formError" class="error-msg">{{ formError }}</div>
         </div>
@@ -3014,7 +3047,9 @@
     <div class="result-actions">
       <span v-if="reportError" class="report-error">{{ reportError }}</span>
       <button class="btn-report" @click="downloadReport">⬇&nbsp; 下載 HTML 報告</button>
-      <button class="btn-again" @click="resetSetup">▶&nbsp; Run Again</button>
+      <span v-if="!canRerunResult && testMode !== 'guided'" class="rerun-hint">重新整理後無法帶回 header／body，請重新貼上</span>
+      <button v-if="canRerunResult" class="btn-again btn-again--secondary" @click="rerunWithParams">✎&nbsp; 調整參數再跑</button>
+      <button class="btn-again" @click="resetSetup">⌂&nbsp; 回首頁</button>
     </div>
   </div>
 
@@ -3200,7 +3235,9 @@
     </div>
 
     <div class="result-actions">
-      <button class="btn-again" @click="resetSetup">▶&nbsp; 重新探測</button>
+      <span v-if="!canRerunDiscover" class="rerun-hint">重新整理後無法帶回 header／body，請重新貼上</span>
+      <button v-if="canRerunDiscover" class="btn-again btn-again--secondary" @click="rerunWithParams">✎&nbsp; 調整參數再跑</button>
+      <button class="btn-again" @click="resetSetup">⌂&nbsp; 回首頁</button>
     </div>
   </div>
 
@@ -3209,6 +3246,47 @@
 <script>
 const { createApp, ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
 const MAX_PTS = 120;
+
+// 預檢結果面板(卡 G2b):只顯示遮罩網址與量測數字,不顯示 header 與請求內容。
+const PREFLIGHT_PANEL_TEMPLATE = `
+<div class="preflight">
+  <div class="preflight-row">
+    <button type="button" class="btn-preflight" :disabled="!canRun || state.loading" @click="$emit('run')">
+      {{ state.loading ? '預檢中…' : '🩺 預檢（送 1 個真實請求）' }}
+    </button>
+    <span v-if="hint" class="preflight-hint">{{ hint }}</span>
+  </div>
+  <div v-if="state.error" class="error-msg">{{ state.error }}</div>
+  <div v-if="r" class="preflight-result" :class="'pf-' + r.outcome">
+    <template v-if="r.outcome === 'pass'">
+      <div class="pf-title">✓ 預檢通過：HTTP {{ r.status_code }}，總共 {{ ms(r.total_ms) }}</div>
+      <div v-if="r.reused">連線分解：沿用既有連線（免去 DNS／連線／TLS）· 首位元組 {{ ms(r.ttfb_ms) }}</div>
+      <div v-else>DNS 解析 {{ ms(r.dns_ms) }} · 連線 {{ ms(r.connect_ms) }} · TLS {{ ms(r.tls_ms) }} · 首位元組 {{ ms(r.ttfb_ms) }}</div>
+    </template>
+    <template v-else-if="r.outcome === 'no_response'">
+      <div class="pf-title">⚠ 預檢沒有收到回應</div>
+      <div>{{ r.error_kind === 'timeout' ? (r.timeout_ms / 1000) + ' 秒內沒有回應' : '連線中途被中斷（' + r.error_kind + '）' }}。服務連得上，可以照跑，但回應可能很慢。</div>
+    </template>
+    <template v-else>
+      <div class="pf-title">✗ 預檢沒過：{{ r.title || '目標無法連線' }}</div>
+      <div v-if="r.cause">{{ r.cause }}</div>
+      <div v-if="r.action">→ 建議：{{ r.action }}</div>
+      <div>仍可開跑，但要再按一次「仍要開跑」確認。</div>
+    </template>
+    <div class="pf-meta">{{ r.method }} {{ r.display_url }}</div>
+  </div>
+</div>`;
+
+const PreflightPanel = {
+  props: { state: { type: Object, required: true }, canRun: Boolean, hint: String },
+  emits: ['run'],
+  setup(props) {
+    const r = computed(() => props.state.report);
+    const ms = (v) => (v > 0 ? v + 'ms' : '—');
+    return { r, ms };
+  },
+  template: PREFLIGHT_PANEL_TEMPLATE,
+};
 
 createApp({
   setup() {
@@ -3379,6 +3457,9 @@ createApp({
         });
         // 原始 curl 可能含憑證,解析成功後不留在畫面上(審查 L2);失敗時保留讓使用者修改
         homeInput.value = '';
+        // 等目標 watcher 重設完預檢狀態,再對安全方法自動預檢一次(寫入型要勾選後手動按)
+        await nextTick();
+        if (!homeNeedsConfirm.value) runPreflight('home');
       } catch (err) {
         parseError.value = err.message || 'Connection error';
       } finally {
@@ -3400,10 +3481,118 @@ createApp({
       // 改網址/方法會觸發 watcher 把確認重設為 false;等 watcher 跑完再帶入首頁的確認
       await nextTick();
       dst.allowWrite = target.allowWrite;
+      // 同一個目標,首頁的預檢結果一併帶過去(連不上時開跑頁照樣要二次確認)
+      Object.assign(pf[mode === 'discover' ? 'discover' : 'url'], {
+        report: pf.home.report, error: pf.home.error, loading: false, forceRun: false,
+      });
     }
 
     function clearCarried(f) {
       Object.assign(f, { headersText: '', body: '', uncertain: false, allowWrite: false });
+    }
+
+    // ── 預檢(卡 G2b):首頁解析卡(home)、快速測試(url)、探測(discover)各一份狀態 ──
+    // seq 讓過期的回應(目標已改)被丟掉;forceRun 是連不上時「仍要開跑」的第一次按下。
+    function newPreflightState() {
+      return { loading: false, report: null, error: '', forceRun: false, seq: 0 };
+    }
+    const pf = reactive({ home: newPreflightState(), url: newPreflightState(), discover: newPreflightState() });
+
+    function resetPreflight(ctx) {
+      Object.assign(pf[ctx], { ...newPreflightState(), seq: pf[ctx].seq + 1 });
+    }
+
+    function preflightSource(ctx) {
+      if (ctx === 'home') return { f: target, needsConfirm: homeNeedsConfirm.value };
+      if (ctx === 'discover') return { f: discoverForm, needsConfirm: discoverNeedsConfirm.value };
+      return { f: form, needsConfirm: quickNeedsConfirm.value };
+    }
+
+    // 寫入型(或 curl 有無法重現的部分)要先勾選確認才能預檢,且不會自動送出
+    function canPreflight(ctx) {
+      const { f, needsConfirm } = preflightSource(ctx);
+      if (!f.url || parseHeaderText(f.headersText).error) return false;
+      return !needsConfirm || f.allowWrite;
+    }
+
+    function preflightHint(ctx) {
+      const { f, needsConfirm } = preflightSource(ctx);
+      return needsConfirm && !f.allowWrite ? '寫入型請求要先勾選上方的確認才能預檢（不會自動送出）' : '';
+    }
+
+    async function runPreflight(ctx) {
+      if (!canPreflight(ctx)) return;
+      const { f } = preflightSource(ctx);
+      const s = pf[ctx];
+      const seq = s.seq + 1;
+      Object.assign(s, { ...newPreflightState(), loading: true, seq });
+      try {
+        const res = await apiFetch('/api/preflight', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: f.url,
+            method: f.method,
+            headers: parseHeaderText(f.headersText).headers,
+            body: f.body,
+            allow_write: f.allowWrite,
+          }),
+        });
+        const report = res.ok ? await res.json() : null;
+        const error = res.ok ? '' : await res.text();
+        if (s.seq !== seq) return;
+        Object.assign(s, { report, error });
+      } catch (err) {
+        if (s.seq === seq) s.error = err.message || 'Connection error';
+      } finally {
+        if (s.seq === seq) s.loading = false;
+      }
+    }
+
+    // 預檢連不上時,第一次按開跑只把按鈕換成「仍要開跑」;回 true 代表這次先不開跑
+    function guardUnreachable(ctx) {
+      const s = pf[ctx];
+      if (s.forceRun || s.report?.outcome !== 'unreachable') return false;
+      s.forceRun = true;
+      return true;
+    }
+
+    // 目標(網址、方法、header、body)一改,舊的預檢結果就不再代表它
+    watch(() => [target.url, target.method, target.headersText, target.body], () => resetPreflight('home'));
+    watch(() => [form.url, form.method, form.headersText, form.body], () => resetPreflight('url'));
+    watch(() => [discoverForm.url, discoverForm.method, discoverForm.headersText, discoverForm.body],
+      () => resetPreflight('discover'));
+
+    // ── 調整參數再跑(卡 G2b):開跑成功時記下參數;只存在這個分頁的記憶體 ──
+    // 重新整理後沒有 header/body(後端不回傳),結果頁只留「回首頁」與提示。
+    const lastRun = ref(null);
+    const canRerunResult = computed(() => !!lastRun.value && lastRun.value.kind !== 'discover');
+    const canRerunDiscover = computed(() => lastRun.value?.kind === 'discover');
+
+    async function rerunWithParams() {
+      const run = lastRun.value;
+      if (!run) { resetSetup(); return; }
+      formError.value = '';
+      if (run.kind === 'discover') {
+        Object.assign(discoverForm, run.form);
+        setupMode.value = 'discover';
+      } else if (run.kind === 'url') {
+        Object.assign(form, run.form);
+        urlMode.value = run.urlMode;
+        setupMode.value = 'url';
+      } else if (run.kind === 'scenario') {
+        scenarioVUs.value = run.vus;
+        scenarioDuration.value = run.duration;
+        setupMode.value = 'scenario';
+      } else {
+        setupMode.value = 'generate';
+      }
+      view.value = 'setup';
+      // 帶入網址/方法會觸發 watcher;等它跑完再明確清掉寫入確認(每一輪都是新的一批寫入)
+      await nextTick();
+      form.allowWrite = false;
+      discoverForm.allowWrite = false;
+      resetPreflight(run.kind === 'discover' ? 'discover' : 'url');
     }
     const discoverProbes = ref([]);
     const discoverResult = ref(null);
@@ -3648,6 +3837,7 @@ createApp({
     }
 
     async function runTest() {
+      if (guardUnreachable('url')) return;
       submitting.value = true;
       formError.value = '';
       try {
@@ -3671,6 +3861,7 @@ createApp({
         });
         if (!res.ok) { formError.value = await res.text(); return; }
         testMode.value = urlMode.value;
+        lastRun.value = { kind: 'url', urlMode: urlMode.value, form: { ...form, allowWrite: false } };
         testVUs.value = isRate ? 0 : form.vus;
         testRPS.value = isRate ? form.rps : 0;
       } catch (err) {
@@ -3694,6 +3885,7 @@ createApp({
           body: JSON.stringify(payload),
         });
         if (!res.ok) { formError.value = await res.text(); return; }
+        lastRun.value = { kind: 'scenario', vus: scenarioVUs.value, duration: scenarioDuration.value };
         testVUs.value = scenarioVUs.value || scenarioInfo.value?.max_vus || 0;
       } catch (err) {
         formError.value = err.message || 'Connection error';
@@ -3726,6 +3918,7 @@ createApp({
         });
         if (!res.ok) { formError.value = await res.text(); return; }
         testMode.value = 'guided';
+        lastRun.value = null; // guided 用「建議重試」帶回參數
         testVUs.value = guided.concurrent_users;
       } catch (err) {
         formError.value = err.message || 'Connection error';
@@ -3864,6 +4057,7 @@ createApp({
     }
 
     async function startDiscover() {
+      if (guardUnreachable('discover')) return;
       submitting.value = true;
       formError.value = '';
       try {
@@ -3884,6 +4078,7 @@ createApp({
           }),
         });
         if (!res.ok) { formError.value = await res.text(); return; }
+        lastRun.value = { kind: 'discover', form: { ...discoverForm, allowWrite: false } };
       } catch (err) {
         formError.value = err.message || 'Connection error';
       } finally {
@@ -3987,6 +4182,7 @@ createApp({
           body: JSON.stringify({}),
         });
         if (!runRes.ok) { genError.value = await runRes.text(); return; }
+        lastRun.value = { kind: 'generate' }; // 精靈表單本身保留著,回精靈頁即可調整
         testVUs.value = Number(gen.vus) || 0;
       } catch (err) {
         genError.value = err.message || 'Connection error';
@@ -4306,9 +4502,11 @@ createApp({
       homeNeedsConfirm, canLaunchFromHome, quickNeedsConfirm, discoverNeedsConfirm,
       guidedMethod, guidedNeedsConfirm,
       parseHomeInput, launchFromHome, clearCarried, maskedHeaderList, byteLength,
+      pf, canPreflight, preflightHint, runPreflight,
+      canRerunResult, canRerunDiscover, rerunWithParams,
     };
   },
-}).mount('#app');
+}).component('preflight-panel', PreflightPanel).mount('#app');
 </script>
 </body>
 </html>
