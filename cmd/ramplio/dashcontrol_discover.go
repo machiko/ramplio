@@ -5,10 +5,10 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/machiko/ramplio/v3/internal/baseline"
+	"github.com/machiko/ramplio/v3/internal/curlparse"
 	"github.com/machiko/ramplio/v3/internal/dashboard"
 	"github.com/machiko/ramplio/v3/internal/discover"
 	"github.com/machiko/ramplio/v3/internal/history"
@@ -17,14 +17,14 @@ import (
 
 func (c *dashController) StartDiscover(req dashboard.DiscoverRequest) error {
 	if req.URL == "" {
-		return fmt.Errorf("url is required")
+		return invalidf("url is required")
 	}
 	tol := 2 * time.Second
 	if req.Tolerance != "" {
 		var err error
 		tol, err = time.ParseDuration(req.Tolerance)
 		if err != nil {
-			return fmt.Errorf("invalid tolerance %q", req.Tolerance)
+			return invalidf("invalid tolerance %q", req.Tolerance)
 		}
 	}
 	pd := 15 * time.Second
@@ -32,12 +32,22 @@ func (c *dashController) StartDiscover(req dashboard.DiscoverRequest) error {
 		var err error
 		pd, err = time.ParseDuration(req.ProbeDuration)
 		if err != nil {
-			return fmt.Errorf("invalid probe_duration %q", req.ProbeDuration)
+			return invalidf("invalid probe_duration %q", req.ProbeDuration)
 		}
 	}
 	maxRPS := req.MaxRPS
 	if maxRPS <= 0 {
 		maxRPS = 500
+	}
+	// 方法正規化與寫入守門在取鎖、送出任何請求之前(與 Start 同一套規則)。
+	target := protocols.Request{
+		Method:  resolveDashMethod(req.Method, req.Body),
+		URL:     req.URL,
+		Headers: curlparse.MergeHeaders(nil, req.Headers),
+		Body:    bodyBytes(req.Body),
+	}
+	if err := checkWriteAllowed(target.Method, target.Headers, req.AllowWrite); err != nil {
+		return err
 	}
 
 	c.mu.Lock()
@@ -49,20 +59,23 @@ func (c *dashController) StartDiscover(req dashboard.DiscoverRequest) error {
 	c.cancel = cancel
 	c.state = dashboard.StateRunning
 	c.result = nil
-	// 與 CLI discover 共用 key;GUI 的 discover 一律 GET、沒有 header/body。
-	c.historyKey = discoverTargetKey(protocols.Request{Method: http.MethodGet, URL: req.URL}, tol, maxRPS, pd)
+	// 與 CLI discover 共用 key;header/body 只以指紋進 key。
+	c.historyKey = discoverTargetKey(target, tol, maxRPS, pd)
 	c.discoverActive = true
 	c.discoverProbes = nil
 	c.discoverResult = nil
 	c.mu.Unlock()
 
-	go c.runDiscover(ctx, req.URL, tol, maxRPS, pd)
+	go c.runDiscover(ctx, target, tol, maxRPS, pd)
 	return nil
 }
 
-func (c *dashController) runDiscover(ctx context.Context, url string, tol time.Duration, maxRPS int, pd time.Duration) {
+func (c *dashController) runDiscover(ctx context.Context, target protocols.Request, tol time.Duration, maxRPS int, pd time.Duration) {
 	cfg := discover.Config{
-		URL:           url,
+		URL:           target.URL,
+		Method:        target.Method,
+		Headers:       target.Headers,
+		Body:          target.Body,
 		Tolerance:     tol,
 		MaxRPS:        maxRPS,
 		ProbeDuration: pd,
@@ -109,7 +122,7 @@ func (c *dashController) runDiscover(ctx context.Context, url string, tol time.D
 		BreakingPoint: result.BreakingPoint,
 		Exhausted:     result.Exhausted,
 	}
-	discResult.Compare = c.discoverCompare(ctx, url, result)
+	discResult.Compare = c.discoverCompare(ctx, target.URL, result)
 	c.mu.Lock()
 	c.state = dashboard.StateDone
 	c.discoverResult = discResult

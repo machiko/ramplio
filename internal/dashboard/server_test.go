@@ -37,6 +37,17 @@ type mockController struct {
 	loadWithDataYAML   []byte
 	loadWithDataCSV    string
 	loadWithDataErr    error
+
+	parseInputs    []string
+	parsePreview   dashboard.TargetPreview
+	parseErr       error
+	discoverCalled []dashboard.DiscoverRequest
+	discoverErr    error
+}
+
+func (m *mockController) ParseTarget(input string) (dashboard.TargetPreview, error) {
+	m.parseInputs = append(m.parseInputs, input)
+	return m.parsePreview, m.parseErr
 }
 
 func (m *mockController) LoadBaseline(raw []byte) (dashboard.BaselineInfo, error) {
@@ -74,7 +85,13 @@ func (m *mockController) WriteReport(w io.Writer) error {
 	_, err := io.WriteString(w, "<html>mock report</html>")
 	return err
 }
-func (m *mockController) StartDiscover(_ dashboard.DiscoverRequest) error { return nil }
+func (m *mockController) StartDiscover(req dashboard.DiscoverRequest) error {
+	if m.discoverErr != nil {
+		return m.discoverErr
+	}
+	m.discoverCalled = append(m.discoverCalled, req)
+	return nil
+}
 func (m *mockController) DiscoverProgress() ([]dashboard.DiscoverProbeSnap, *dashboard.DiscoverResultSnap, *dashboard.DiscoverCurrentSnap, []int, bool) {
 	return nil, nil, nil, nil, false
 }
@@ -712,6 +729,7 @@ func TestOrigin_AllStateChangingRoutesGuarded(t *testing.T) {
 		{http.MethodPost, "/api/import-har"},
 		{http.MethodPost, "/api/discover"},
 		{http.MethodPost, "/api/baseline"},
+		{http.MethodPost, "/api/parse-target"},
 		{http.MethodDelete, "/api/baseline"},
 	}
 	for _, r := range routes {

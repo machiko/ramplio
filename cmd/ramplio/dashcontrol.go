@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/machiko/ramplio/v3/internal/baseline"
+	"github.com/machiko/ramplio/v3/internal/curlparse"
 	"github.com/machiko/ramplio/v3/internal/dashboard"
 	"github.com/machiko/ramplio/v3/internal/engine"
 	"github.com/machiko/ramplio/v3/internal/history"
@@ -140,8 +140,14 @@ func (c *dashController) Start(req dashboard.RunRequest) error {
 	isScenario := c.scenarioMeta != nil
 	c.mu.RUnlock()
 
+	// URL 模式的方法正規化一次(空白 + 有 body = POST,與 CLI 相同),
+	// 寫入守門、送出的請求與歷史 key 都用同一個值。
+	method := resolveDashMethod(req.Method, req.Body)
 	if !isScenario {
 		if err := validateRunRequest(req); err != nil {
+			return err
+		}
+		if err := checkWriteAllowed(method, req.Headers, req.AllowWrite); err != nil {
 			return err
 		}
 	}
@@ -162,7 +168,14 @@ func (c *dashController) Start(req dashboard.RunRequest) error {
 	// 場景識別與 CLI 規則對齊:URL 模式用 URL;scenario 分支下面覆蓋為場景名
 	c.runIdent = req.URL
 	// 自動歷史只給 URL 快速測試;scenario 分支下面清空
-	c.historyKey = dashRunTargetKey(req)
+	c.historyKey = dashRunTargetKey(req, method)
+	// URL 模式每個請求都帶的 header/body(副本,不與呼叫端共用 map)
+	urlReq := protocols.Request{
+		Method:  method,
+		URL:     req.URL,
+		Headers: curlparse.MergeHeaders(nil, req.Headers),
+		Body:    bodyBytes(req.Body),
+	}
 
 	switch {
 	case c.scenarioMeta != nil:
@@ -205,18 +218,12 @@ func (c *dashController) Start(req dashboard.RunRequest) error {
 		}, col)
 	case req.RPS > 0:
 		dur, _ := time.ParseDuration(req.Duration) // validated above
-		method := strings.ToUpper(req.Method)
-		if method == "" {
-			method = http.MethodGet
-		}
 		// 觀測窗口只在 rate 模式有意義(負載輪廓提供基準/臨界窗)
 		c.obsRampDur, c.obsHoldDur = rateProfile(dur)
 		// 與 CLI 共用 rateStages:此處曾自行實作窗口數學且缺負值鉗制,
 		// 短 duration 會把負時長 stage 送進 engine。
 		stgs := rateStages(req.RPS, dur)
-		steps := []engine.RampStep{{
-			Request: protocols.Request{Method: method, URL: req.URL},
-		}}
+		steps := []engine.RampStep{{Request: urlReq}}
 		col = metrics.NewCollector(engine.CollectorCapacity(stgs))
 		ramp = engine.NewRamp(engine.RampConfig{
 			Stages:   stgs,
@@ -229,10 +236,6 @@ func (c *dashController) Start(req dashboard.RunRequest) error {
 			vus = 1
 		}
 		dur, _ := time.ParseDuration(req.Duration) // validated above
-		method := strings.ToUpper(req.Method)
-		if method == "" {
-			method = http.MethodGet
-		}
 		// Three equal stages: ramp-up → hold → ramp-down
 		stageDur := dur / 3
 		if stageDur < time.Second {
@@ -243,9 +246,7 @@ func (c *dashController) Start(req dashboard.RunRequest) error {
 			{Duration: stageDur, Target: vus},
 			{Duration: stageDur, Target: 0},
 		}
-		steps := []engine.RampStep{{
-			Request: protocols.Request{Method: method, URL: req.URL},
-		}}
+		steps := []engine.RampStep{{Request: urlReq}}
 		col = metrics.NewCollector(vus)
 		ramp = engine.NewRamp(engine.RampConfig{
 			Stages:   stgs,
@@ -320,21 +321,26 @@ func (c *dashController) startGuided(p *dashboard.GuidedProfile) error {
 }
 
 // dashRunTargetKey 是 GUI URL 快速測試的同目標 key,直接用 CLI 的 runTargetKey,
-// 讓 CLI 與 GUI 的紀錄互通。GUI 沒有 header/body;方法空白時與 CLI 預設一樣是 GET,
+// 讓 CLI 與 GUI 的紀錄互通。method 是 resolveDashMethod 正規化後的值;
+// header/body 只以指紋進 key(不同帳號不會被當成同一目標);
 // VU 數空白時與 Start 一樣視為 1。
-func dashRunTargetKey(req dashboard.RunRequest) string {
-	method := strings.ToUpper(req.Method)
-	if method == "" {
-		method = http.MethodGet
-	}
+func dashRunTargetKey(req dashboard.RunRequest, method string) string {
 	vus := req.VUs
 	if vus <= 0 {
 		vus = 1
 	}
 	return runTargetKey(runLoad{
 		Method: method, URL: req.URL, VUs: vus, RPS: req.RPS,
-		Duration: req.Duration, Headers: parseHeaders(nil),
+		Duration: req.Duration, Headers: req.Headers, Body: req.Body,
 	})
+}
+
+// bodyBytes 把 GUI 的 body 字串轉成請求 body;空字串 = 不帶 body。
+func bodyBytes(body string) []byte {
+	if body == "" {
+		return nil
+	}
+	return []byte(body)
 }
 
 // autoCompare 把 rec 存進 dir,並跟同目標的上一筆比較(與 CLI 同一套 saveAndCompare)。
@@ -362,22 +368,23 @@ func compareWithUploaded(before baseline.Baseline, after baseline.Baseline) *das
 	return &snap
 }
 
+// validateRunRequest 的錯誤都包住 ErrInvalidRequest(handler 對應 400)。
 func validateRunRequest(req dashboard.RunRequest) error {
 	if req.URL == "" {
-		return fmt.Errorf("url is required")
+		return invalidf("url is required")
 	}
 	if req.RPS > 0 && req.VUs > 1 {
-		return fmt.Errorf("vus and rps are mutually exclusive")
+		return invalidf("vus and rps are mutually exclusive")
 	}
 	if req.RPS < 0 || req.RPS > 100000 {
-		return fmt.Errorf("rps must be between 1 and 100000")
+		return invalidf("rps must be between 1 and 100000")
 	}
 	if req.VUs < 0 || req.VUs > 5000 {
-		return fmt.Errorf("vus must be between 1 and 5000")
+		return invalidf("vus must be between 1 and 5000")
 	}
 	dur, err := time.ParseDuration(req.Duration)
 	if err != nil || dur <= 0 {
-		return fmt.Errorf("invalid duration %q: use a positive value like 30s or 2m", req.Duration)
+		return invalidf("invalid duration %q: use a positive value like 30s or 2m", req.Duration)
 	}
 	return nil
 }

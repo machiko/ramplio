@@ -1631,6 +1631,87 @@
       color: var(--muted);
       line-height: 1.6;
     }
+    /* ── 首頁單一輸入框(卡 G2a) ── */
+    .home-input-box {
+      width: 100%;
+      max-width: 720px;
+      margin: 0 auto 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .home-input-row { display: flex; gap: 10px; align-items: stretch; }
+    .home-input,
+    .req-textarea {
+      flex: 1;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+      font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+      font-size: 13px;
+      padding: 10px 12px;
+      outline: none;
+      resize: vertical;
+    }
+    .home-input:focus,
+    .req-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .btn-parse {
+      min-width: 88px;
+      background: var(--accent);
+      color: #202124;
+      border: none;
+      border-radius: var(--radius-pill);
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn-parse:disabled { opacity: 0.4; cursor: not-allowed; }
+    .target-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      text-align: left;
+    }
+    .target-line { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 13px; word-break: break-all; }
+    .target-method { font-weight: 700; color: var(--accent2); margin-right: 6px; }
+    .target-meta { font-size: 12px; color: var(--muted); word-break: break-all; }
+    .target-warnings { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--amber); }
+    .target-edit-toggle {
+      align-self: flex-start;
+      background: none;
+      border: none;
+      color: var(--accent);
+      font-size: 12px;
+      cursor: pointer;
+      padding: 2px 0;
+    }
+    .target-edit { display: flex; flex-direction: column; gap: 8px; }
+    .target-edit label { font-size: 11px; color: var(--muted); letter-spacing: .06em; }
+    .target-edit select {
+      width: 140px;
+      height: 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+    }
+    .write-confirm {
+      background: rgba(253, 214, 99, 0.08);
+      border: 1px solid rgba(253, 214, 99, 0.35);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      font-size: 13px;
+      color: var(--amber);
+    }
+    .write-confirm label { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; color: var(--text); cursor: pointer; }
+    .target-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .btn-run.btn-secondary { background: var(--elevated); color: var(--text); border: 1px solid var(--border); }
+    .carried-req { margin: -6px 0 14px; display: flex; flex-direction: column; gap: 4px; }
     .home-prompt {
       font-size: 15px;
       font-weight: 500;
@@ -1781,7 +1862,48 @@
       <h1 class="home-title">Rampl<span class="rampi"></span>o</h1>
       <p class="home-tagline">給網址，回答你的服務能撐多少人</p>
     </div>
-    <div class="home-prompt">你想怎麼開始？</div>
+    <!-- 單一輸入框:貼網址或整段 curl(卡 G2a) -->
+    <div class="home-input-box">
+      <div class="home-input-row">
+        <textarea v-model="homeInput" class="home-input" rows="3" spellcheck="false" autocomplete="off"
+                  placeholder="貼上網址，或 DevTools「Copy as cURL」的整段 curl"></textarea>
+        <button class="btn-parse" @click="parseHomeInput" :disabled="parsing || !homeInput.trim()">
+          {{ parsing ? '解析中…' : '解析' }}
+        </button>
+      </div>
+      <div v-if="parseError" class="error-msg">{{ parseError }}</div>
+      <div v-if="target.parsed" class="target-card">
+        <div class="target-line"><span class="target-method">{{ target.method }}</span>{{ target.display_url }}</div>
+        <div class="target-meta">Header：{{ maskedHeaderList(target.headersText).join('、') || '無' }}</div>
+        <div class="target-meta">Body：{{ byteLength(target.body) }} bytes</div>
+        <ul v-if="target.warnings.length" class="target-warnings">
+          <li v-for="(w, i) in target.warnings" :key="i">⚠ {{ w }}</li>
+        </ul>
+        <button type="button" class="target-edit-toggle" @click="target.editing = !target.editing">
+          {{ target.editing ? '收合編輯（Header 值會顯示在畫面上）' : '編輯方法、Header 與 Body' }}
+        </button>
+        <div v-if="target.editing" class="target-edit">
+          <label>Method</label>
+          <select v-model="target.method">
+            <option v-for="m in HTTP_METHODS" :key="m">{{ m }}</option>
+          </select>
+          <label>Header（每行一個「Name: value」）</label>
+          <textarea v-model="target.headersText" class="req-textarea" rows="4" spellcheck="false" autocomplete="off"></textarea>
+          <label>Body</label>
+          <textarea v-model="target.body" class="req-textarea" rows="4" spellcheck="false" autocomplete="off"></textarea>
+        </div>
+        <div v-if="targetHeaderError" class="error-msg">{{ targetHeaderError }}</div>
+        <div v-if="homeNeedsConfirm" class="write-confirm">
+          ⚠ {{ target.uncertain ? '這段 curl 有無法完整重現的部分，送出的請求可能與原指令不同，甚至會改動資料。' : '這是寫入型請求，壓測會對目標送出大量寫入。' }}
+          <label><input type="checkbox" v-model="target.allowWrite" /> 我了解這會對目標送出大量寫入請求，可能改動資料</label>
+        </div>
+        <div class="target-actions">
+          <button class="btn-run" @click="launchFromHome('url')" :disabled="!canLaunchFromHome">⚡ 快速測試</button>
+          <button class="btn-run btn-secondary" @click="launchFromHome('discover')" :disabled="!canLaunchFromHome">📈 探測容量上限</button>
+        </div>
+      </div>
+    </div>
+    <div class="home-prompt">其他方式</div>
     <div class="home-cards">
       <div class="home-card home-card--primary" @click="pickMode('discover')">
         <div class="home-card-icon ic-violet"><span class="material-symbols-outlined">trending_up</span></div>
@@ -1837,7 +1959,9 @@
                   <option>GET</option>
                   <option>POST</option>
                   <option>PUT</option>
+                  <option>PATCH</option>
                   <option>DELETE</option>
+                  <option>HEAD</option>
                 </select>
               </div>
               <div class="field">
@@ -1857,6 +1981,16 @@
                 <div class="field-hint">例如：30s、2m、1m30s</div>
               </div>
             </div>
+            <div v-if="form.headersText.trim() || form.body" class="carried-req">
+              <div class="target-meta">帶入的 Header：{{ maskedHeaderList(form.headersText).join('、') || '無' }}</div>
+              <div class="target-meta">帶入的 Body：{{ byteLength(form.body) }} bytes
+                <button type="button" class="target-edit-toggle" @click="clearCarried(form)">清除</button>
+              </div>
+            </div>
+            <div v-if="quickNeedsConfirm" class="write-confirm" style="margin-bottom: 14px">
+              ⚠ {{ form.method }} 或帶入的 Header 可能會改動資料。
+              <label><input type="checkbox" v-model="form.allowWrite" /> 我了解這會對目標送出大量寫入請求，可能改動資料</label>
+            </div>
             <!-- 與基準比較(選填):上傳 --save-baseline 產生的快照 -->
             <div class="baseline-row">
               <template v-if="baselineInfo">
@@ -1875,7 +2009,7 @@
                        style="display:none" @change="handleBaselineFileChange" />
               </template>
             </div>
-            <button type="submit" class="btn-run" :disabled="submitting">
+            <button type="submit" class="btn-run" :disabled="submitting || (quickNeedsConfirm && !form.allowWrite)">
               {{ submitting ? 'Starting…' : '▶  Run Test' }}
             </button>
           </form>
@@ -2043,6 +2177,22 @@
             <div class="field-label-row"><label>Target URL</label></div>
             <input v-model="discoverForm.url" type="url" placeholder="https://example.com/" autocomplete="off" />
           </div>
+          <div class="field">
+            <div class="field-label-row"><label>Method</label></div>
+            <select v-model="discoverForm.method">
+              <option v-for="m in HTTP_METHODS" :key="m">{{ m }}</option>
+            </select>
+          </div>
+          <div v-if="discoverForm.headersText.trim() || discoverForm.body" class="carried-req">
+            <div class="target-meta">帶入的 Header：{{ maskedHeaderList(discoverForm.headersText).join('、') || '無' }}</div>
+            <div class="target-meta">帶入的 Body：{{ byteLength(discoverForm.body) }} bytes
+              <button type="button" class="target-edit-toggle" @click="clearCarried(discoverForm)">清除</button>
+            </div>
+          </div>
+          <div v-if="discoverNeedsConfirm" class="write-confirm" style="margin-bottom: 14px">
+            ⚠ {{ discoverForm.method }} 或帶入的 Header 可能會改動資料。
+            <label><input type="checkbox" v-model="discoverForm.allowWrite" /> 我了解這會對目標送出大量寫入請求，可能改動資料</label>
+          </div>
           <div class="field-row">
             <div class="field">
               <div class="field-label-row"><label>可接受回應時間</label></div>
@@ -2060,7 +2210,7 @@
               <div class="field-hint">停在此速率為止</div>
             </div>
           </div>
-          <button class="btn-run" :disabled="submitting || !discoverForm.url" @click="startDiscover">
+          <button class="btn-run" :disabled="submitting || !discoverForm.url || (discoverNeedsConfirm && !discoverForm.allowWrite)" @click="startDiscover">
             {{ submitting ? 'Starting…' : '⚡  開始探測' }}
           </button>
           <div v-if="formError" class="error-msg">{{ formError }}</div>
@@ -3127,10 +3277,116 @@ createApp({
       gen.base_url.trim() !== '' && hasValidStep.value &&
       (gen.authKind !== 'jwt' || (gen.jwt.login_email.trim() !== '' && gen.jwt.login_pass.trim() !== '')));
 
-    const form = reactive({ url: '', method: 'GET', vus: 50, rps: 100, duration: '30s' });
+    // headersText/body/uncertain/allowWrite 由首頁輸入框帶入(卡 G2a)
+    const form = reactive({
+      url: '', method: 'GET', vus: 50, rps: 100, duration: '30s',
+      headersText: '', body: '', uncertain: false, allowWrite: false,
+    });
 
     // Discover state
-    const discoverForm = reactive({ url: '', tolerance: '2s', maxRPS: 500 });
+    const discoverForm = reactive({
+      url: '', method: 'GET', tolerance: '2s', maxRPS: 500,
+      headersText: '', body: '', uncertain: false, allowWrite: false,
+    });
+
+    // ── 首頁單一輸入框(卡 G2a) ──
+    const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+    const homeInput = ref('');
+    const parsing = ref(false);
+    const parseError = ref('');
+    const target = reactive({
+      parsed: false, method: 'GET', url: '', display_url: '',
+      headersText: '', body: '', warnings: [], uncertain: false,
+      editing: false, allowWrite: false,
+    });
+
+    // 寫入判定與後端相同:方法不是 GET/HEAD/OPTIONS,或 header 帶方法覆寫
+    function isWriteRequest(method, headers) {
+      const m = (method || 'GET').toUpperCase();
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(m)) return true;
+      // 與後端 curlparse 的方法覆寫清單一致(小寫比對)
+      const overrides = ['x-http-method-override', 'x-method-override', 'x-http-method'];
+      return Object.keys(headers || {}).some(k => overrides.includes(k.toLowerCase()));
+    }
+
+    // 「Name: value」逐行轉成物件;格式錯時回 error(訊息不帶 header 值)
+    function parseHeaderText(text) {
+      const headers = {};
+      const lines = (text || '').split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        const idx = line.indexOf(':');
+        const name = idx > 0 ? line.slice(0, idx).trim() : '';
+        if (!name || /\s/.test(name)) {
+          return { headers: {}, error: `Header 第 ${i + 1} 行格式不對，應為「Name: value」` };
+        }
+        headers[name] = line.slice(idx + 1).trim();
+      }
+      return { headers, error: '' };
+    }
+
+    function headersToText(h) {
+      return Object.keys(h || {}).sort().map(k => `${k}: ${h[k]}`).join('\n');
+    }
+
+    // 畫面上的 header 一律只顯示名稱,值以 *** 遮罩
+    function maskedHeaderList(text) {
+      return Object.keys(parseHeaderText(text).headers).sort().map(k => k + ': ***');
+    }
+
+    function byteLength(s) { return new TextEncoder().encode(s || '').length; }
+
+    const targetHeaderError = computed(() => target.parsed ? parseHeaderText(target.headersText).error : '');
+    const homeNeedsConfirm = computed(() => target.parsed &&
+      (target.uncertain || isWriteRequest(target.method, parseHeaderText(target.headersText).headers)));
+    const canLaunchFromHome = computed(() => target.parsed && !targetHeaderError.value &&
+      (!homeNeedsConfirm.value || target.allowWrite));
+    const quickNeedsConfirm = computed(() =>
+      form.uncertain || isWriteRequest(form.method, parseHeaderText(form.headersText).headers));
+    const discoverNeedsConfirm = computed(() =>
+      discoverForm.uncertain || isWriteRequest(discoverForm.method, parseHeaderText(discoverForm.headersText).headers));
+
+    async function parseHomeInput() {
+      parsing.value = true;
+      parseError.value = '';
+      try {
+        const res = await apiFetch('/api/parse-target', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ input: homeInput.value }),
+        });
+        if (!res.ok) { parseError.value = await res.text(); target.parsed = false; return; }
+        const d = await res.json();
+        Object.assign(target, {
+          parsed: true, method: d.method, url: d.url, display_url: d.display_url,
+          headersText: headersToText(d.headers), body: d.body || '',
+          warnings: d.warnings || [], uncertain: !!d.uncertain,
+          editing: false, allowWrite: false,
+        });
+      } catch (err) {
+        parseError.value = err.message || 'Connection error';
+      } finally {
+        parsing.value = false;
+      }
+    }
+
+    // 兩顆按鈕把解析結果(含寫入確認)帶入對應的設定頁
+    function launchFromHome(mode) {
+      if (!canLaunchFromHome.value) return;
+      const dst = mode === 'discover' ? discoverForm : form;
+      Object.assign(dst, {
+        url: target.url, method: target.method, headersText: target.headersText,
+        body: target.body, uncertain: target.uncertain, allowWrite: target.allowWrite,
+      });
+      formError.value = '';
+      setupMode.value = mode;
+      view.value = 'setup';
+    }
+
+    function clearCarried(f) {
+      Object.assign(f, { headersText: '', body: '', uncertain: false, allowWrite: false });
+    }
     const discoverProbes = ref([]);
     const discoverResult = ref(null);
     const discoverCurrent = ref(null);
@@ -3378,12 +3634,17 @@ createApp({
       formError.value = '';
       try {
         const isRate = urlMode.value === 'rate';
+        const parsedHeaders = parseHeaderText(form.headersText);
+        if (parsedHeaders.error) { formError.value = parsedHeaders.error; return; }
         const payload = {
           url: form.url,
           method: form.method,
           duration: form.duration,
           vus: isRate ? 0 : form.vus,
           rps: isRate ? form.rps : 0,
+          headers: parsedHeaders.headers,
+          body: form.body,
+          allow_write: form.allowWrite,
         };
         const res = await apiFetch('/api/run', {
           method: 'POST',
@@ -3588,11 +3849,17 @@ createApp({
       submitting.value = true;
       formError.value = '';
       try {
+        const parsedHeaders = parseHeaderText(discoverForm.headersText);
+        if (parsedHeaders.error) { formError.value = parsedHeaders.error; return; }
         const res = await apiFetch('/api/discover', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             url: discoverForm.url,
+            method: discoverForm.method,
+            headers: parsedHeaders.headers,
+            body: discoverForm.body,
+            allow_write: discoverForm.allowWrite,
             tolerance: discoverForm.tolerance,
             max_rps: discoverForm.maxRPS,
             probe_duration: '15s',
@@ -3724,6 +3991,8 @@ createApp({
     }
 
     function pickMode(mode) {
+      if (mode === 'url') clearCarried(form);
+      if (mode === 'discover') clearCarried(discoverForm);
       setupMode.value = mode;
       if (mode === 'guided') wizardStep.value = 1;
       if (mode === 'generate') { genResult.value = null; genError.value = ''; }
@@ -4015,6 +4284,9 @@ createApp({
       obsMs, obsConclusion, obsRest,
       baselineInfo, baselineInput, triggerBaselineInput, handleBaselineFileChange, clearBaseline,
       cmpWord, cmpConclusion,
+      HTTP_METHODS, homeInput, parsing, parseError, target, targetHeaderError,
+      homeNeedsConfirm, canLaunchFromHome, quickNeedsConfirm, discoverNeedsConfirm,
+      parseHomeInput, launchFromHome, clearCarried, maskedHeaderList, byteLength,
     };
   },
 }).mount('#app');

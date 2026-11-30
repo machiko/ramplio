@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -144,6 +145,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/report", s.requireToken(s.handleReport))
 	mux.HandleFunc("/api/discover", s.guardOrigin(s.requireToken(s.handleDiscover)))
 	mux.HandleFunc("/api/baseline", s.guardOrigin(s.requireToken(s.handleBaseline)))
+	mux.HandleFunc("/api/parse-target", s.guardOrigin(s.requireToken(s.handleParseTarget)))
 
 	// ReadHeaderTimeout guards against slowloris-style header stalls. Read/Write
 	// timeouts are deliberately omitted: /ws streams metrics on a long-lived
@@ -208,15 +210,71 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req RunRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
 	if err := s.ctrl.Start(req); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
+		writeStartError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// maxRequestBytes 是 /api/run、/api/discover、/api/parse-target 的 request body 上限:
+// 一段 curl 或一個 API body 遠小於此,上限防止誤貼大檔佔用記憶體。
+const maxRequestBytes = 1 << 20
+
+// decodeJSONBody 以 maxRequestBytes 為上限解 JSON;超過回 413、格式錯回 400。
+// 回 false 時已寫好錯誤回應。
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+	err := json.NewDecoder(r.Body).Decode(dst)
+	if err == nil {
+		return true
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		http.Error(w, "請求內容過大(上限 1MiB)", http.StatusRequestEntityTooLarge)
+		return false
+	}
+	http.Error(w, "invalid request body", http.StatusBadRequest)
+	return false
+}
+
+// writeStartError 把 controller 的錯誤對應成狀態碼:使用者輸入問題(驗證、
+// 寫入守門)→ 400;其他(已在執行中)→ 409。
+func writeStartError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrInvalidRequest) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Error(w, err.Error(), http.StatusConflict)
+}
+
+// parseTargetRequest 是 /api/parse-target 的輸入:首頁貼上的網址或整段 curl。
+type parseTargetRequest struct {
+	Input string `json:"input"`
+}
+
+// handleParseTarget 解析首頁輸入。回應含原始 header 值供前端編輯(瀏覽器
+// 本來就持有它們,端點受 Host 白名單、同源與 token 保護);不寫任何 log。
+func (s *Server) handleParseTarget(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req parseTargetRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	preview, err := s.ctrl.ParseTarget(req.Input)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(preview)
 }
 
 // maxBaselineBytes 是上傳 baseline 的大小上限;正常快照僅數 KB,
@@ -386,12 +444,11 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req DiscoverRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
 	if err := s.ctrl.StartDiscover(req); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
+		writeStartError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
