@@ -68,54 +68,104 @@ func runPreflight(ctx context.Context, w io.Writer, cfg protocols.HTTPConfig, re
 // can tell whether the request actually reached the target. offerSkip adds the
 // --no-preflight hint; pass true only from commands that have that flag.
 func preflightOnce(ctx context.Context, w io.Writer, cfg protocols.HTTPConfig, req protocols.Request, offerSkip bool) (protocols.Result, error) {
-	cfg.RequestTimeout = preflightTimeout
+	rep, err := measurePreflight(ctx, cfg, req, preflightTimeout)
+	if err != nil {
+		return rep.Result, err
+	}
+	return rep.Result, printPreflightReport(w, rep, offerSkip)
+}
+
+// preflightOutcome classifies a single probe for both the CLI text and the GUI panel.
+type preflightOutcome string
+
+const (
+	// preflightPass: the target answered with an HTTP status (any code).
+	preflightPass preflightOutcome = "pass"
+	// preflightNoResponse: reachable but silent (timeout / reset) — still runnable.
+	preflightNoResponse preflightOutcome = "no_response"
+	// preflightUnreachable: DNS / connection refused / TLS — the target can't be reached.
+	preflightUnreachable preflightOutcome = "unreachable"
+)
+
+// preflightReport is the structured result of one probe. ProbeURL is already
+// masked for display; the request itself was sent unmodified.
+type preflightReport struct {
+	Outcome  preflightOutcome
+	ProbeURL string
+	Kind     metrics.ErrorKind
+	Timeout  time.Duration
+	Result   protocols.Result
+	Trace    protocols.Trace
+}
+
+// measurePreflight fires one probe request (headers and body included) and
+// classifies it. It prints nothing. The only error is an interrupted ctx: the
+// result then says nothing about the target.
+func measurePreflight(ctx context.Context, cfg protocols.HTTPConfig, req protocols.Request, timeout time.Duration) (preflightReport, error) {
+	cfg.RequestTimeout = timeout
 	exec := protocols.NewHTTPExecutor(cfg)
 	defer exec.CloseIdleConnections()
 
-	pctx, cancel := context.WithTimeout(ctx, preflightTimeout)
+	pctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	probeURL := maskURLForDisplay(req.URL) // display only; req is sent unmodified
-	res, trace := exec.ExecuteTraced(pctx, req)
+	rep := preflightReport{
+		ProbeURL: maskURLForDisplay(req.URL), // display only; req is sent unmodified
+		Timeout:  timeout,
+	}
+	rep.Result, rep.Trace = exec.ExecuteTraced(pctx, req)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		// Interrupted (Ctrl-C) while probing: the result says nothing about
 		// the target, so stop instead of reporting it and carrying on.
-		return res, fmt.Errorf("預檢被中斷：%w", ctxErr)
+		return rep, fmt.Errorf("預檢被中斷：%w", ctxErr)
 	}
-	kind := metrics.ClassifyError(res.Error, res.StatusCode)
+	rep.Kind = metrics.ClassifyError(rep.Result.Error, rep.Result.StatusCode)
+	switch {
+	case reporter.IsReachabilityFailure(rep.Kind):
+		rep.Outcome = preflightUnreachable
+	case rep.Result.StatusCode == 0:
+		rep.Outcome = preflightNoResponse
+	default:
+		rep.Outcome = preflightPass
+	}
+	return rep, nil
+}
 
-	if !reporter.IsReachabilityFailure(kind) {
-		if res.StatusCode == 0 {
-			// Reachable but silent (timeout / reset): not a pass, and the
-			// breakdown would be all "—", so say plainly what happened.
-			printPreflightNoResponse(w, probeURL, kind)
-			return res, nil
-		}
+// printPreflightReport writes the CLI text for rep and returns a non-nil error
+// only when the target is unreachable (the caller aborts).
+func printPreflightReport(w io.Writer, rep preflightReport, offerSkip bool) error {
+	switch rep.Outcome {
+	case preflightNoResponse:
+		// Reachable but silent (timeout / reset): not a pass, and the
+		// breakdown would be all "—", so say plainly what happened.
+		printPreflightNoResponse(w, rep.ProbeURL, rep.Kind, rep.Timeout)
+		return nil
+	case preflightPass:
 		// Reachable: surface where the single probe's time went, so the user can
 		// see what the tool measures (DNS / 連線 / TLS / 首位元組) before the run.
-		printPreflightBreakdown(w, probeURL, res, trace)
-		return res, nil
+		printPreflightBreakdown(w, rep.ProbeURL, rep.Result, rep.Trace)
+		return nil
 	}
 
-	title, cause, action, ok := reporter.ExplainErrorKind(kind)
+	title, cause, action, ok := reporter.ExplainErrorKind(rep.Kind)
 	if !ok {
-		return res, nil
+		return nil
 	}
 	fmt.Fprintf(w, "\n✗ 預檢沒過：%s\n", title)
-	fmt.Fprintf(w, "  目標：%s\n", probeURL)
+	fmt.Fprintf(w, "  目標：%s\n", rep.ProbeURL)
 	fmt.Fprintf(w, "  %s\n", cause)
 	fmt.Fprintf(w, "  → 建議：%s\n", action)
 	if offerSkip {
 		fmt.Fprintln(w, "  （確定要照跑可加 --no-preflight 略過這項檢查）")
 	}
-	return res, fmt.Errorf("預檢失敗：目標無法連線（%s）", kind)
+	return fmt.Errorf("預檢失敗：目標無法連線（%s）", rep.Kind)
 }
 
 // printPreflightNoResponse reports a probe that reached the target but got no
 // HTTP response. The run still goes ahead: a slow service is worth measuring.
-func printPreflightNoResponse(w io.Writer, probeURL string, kind metrics.ErrorKind) {
+func printPreflightNoResponse(w io.Writer, probeURL string, kind metrics.ErrorKind, timeout time.Duration) {
 	if kind == metrics.ErrKindTimeout {
-		fmt.Fprintf(w, "\n⚠ 預檢逾時：%s 內沒有回應（目標：%s），照樣開始測試\n", preflightTimeout, probeURL)
+		fmt.Fprintf(w, "\n⚠ 預檢逾時：%s 內沒有回應（目標：%s），照樣開始測試\n", timeout, probeURL)
 		return
 	}
 	fmt.Fprintf(w, "\n⚠ 預檢沒有收到回應（%s，目標：%s），照樣開始測試\n", kind, probeURL)
