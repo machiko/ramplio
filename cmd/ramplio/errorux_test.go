@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/machiko/ramplio/v3/internal/protocols"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -169,4 +170,106 @@ func silentServerURL(t *testing.T) string {
 		<-done
 	})
 	return "http://" + ln.Addr().String() + "/"
+}
+
+// 第 5 段 M1：預檢期間已中斷（Ctrl-C）不能說「照樣開始測試」，要回傳錯誤。
+func TestPreflightCanceledReturnsError(t *testing.T) {
+	srv := newCapturingServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	var buf bytes.Buffer
+	err := runPreflight(ctx, &buf, protocols.DefaultHTTPConfig(), protocols.Request{Method: "GET", URL: srv.URL})
+
+	require.Error(t, err, "中斷要回傳錯誤")
+	assert.NotContains(t, buf.String(), "照樣開始")
+}
+
+// 第 5 段 M1：discover 預檢時已中斷，直接返回，不探測、不寫 baseline／情境檔／歷史。
+func TestDiscoverCanceledDuringPreflightWritesNothing(t *testing.T) {
+	dir := useHistoryDir(t)
+	srv := newCapturingServer(t)
+	tmp := t.TempDir()
+	baselinePath := filepath.Join(tmp, "base.json")
+	scenarioFile := filepath.Join(tmp, "scenario.yaml")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	var out bytes.Buffer
+	err := runDiscover(ctx, &out, &out, discoverOptions{
+		Request:       protocols.Request{Method: "GET", URL: srv.URL},
+		Tolerance:     2 * time.Second,
+		MaxRPS:        5,
+		ProbeDuration: time.Second,
+		BaselineFile:  baselinePath,
+		ScenarioFile:  scenarioFile,
+	})
+
+	require.Error(t, err)
+	text := out.String()
+	assert.NotContains(t, text, "照樣開始")
+	assert.NotContains(t, text, "正在探測")
+	assertNoFile(t, baselinePath)
+	assertNoFile(t, scenarioFile)
+	assert.Empty(t, historyFiles(t, dir), "不該產生歷史紀錄")
+}
+
+// 第 5 段 M2(a)：discover 的第一發（預檢）帶完整 header 與 body，之後仍有探測流量。
+func TestDiscoverPreflightSendsHeadersThenProbes(t *testing.T) {
+	useHistoryDir(t)
+	srv := newCapturingServer(t)
+
+	out, err := execDiscover(t, "", "--url", srv.URL, "-H", "X-Token: abc", "--body", `{"a":1}`,
+		"--allow-write", "--probe-duration", "1500ms", "--max-rps", "5")
+
+	require.NoError(t, err)
+	assert.Contains(t, out, "容量報告")
+	reqs := srv.requests()
+	require.GreaterOrEqual(t, len(reqs), 2, "預檢 1 發之後要有探測流量")
+	first := reqs[0]
+	assert.Equal(t, "POST", first.method)
+	assert.Equal(t, "abc", first.header.Get("X-Token"))
+	assert.Equal(t, `{"a":1}`, first.body)
+}
+
+// 第 5 段 M2(b)：--save-scenario 目標檔已存在時在預檢前就擋下，server 收到 0 發。
+func TestDiscoverExistingScenarioFileSendsNothing(t *testing.T) {
+	useHistoryDir(t)
+	srv := newCapturingServer(t)
+	existing := filepath.Join(t.TempDir(), "exists.yaml")
+	require.NoError(t, os.WriteFile(existing, []byte("keep"), 0o600))
+
+	_, err := execDiscover(t, "", "--url", srv.URL, "--save-scenario", existing,
+		"--probe-duration", "1s", "--max-rps", "5")
+
+	require.Error(t, err)
+	assert.Empty(t, srv.requests(), "server 不該收到任何請求")
+}
+
+// 第 5 段 M3：--allow-write 的寫入型對連不上的目標同樣被預檢擋下。
+func TestDiscoverAllowWriteAbortsWhenUnreachable(t *testing.T) {
+	dir := useHistoryDir(t)
+
+	out, err := execDiscover(t, "", "--url", closedURL(t), "--method", "POST", "--allow-write",
+		"--probe-duration", "1s", "--max-rps", "5")
+
+	require.Error(t, err, "連不上應 exit 非 0")
+	assertAbortedBeforeProbe(t, out, dir)
+	assert.NotContains(t, out, "正在探測")
+}
+
+// 第 5 段 L1：cobra 只跑最近一層的 PersistentPreRun；子指令若自訂，root 的
+// SilenceUsage 設定就不會執行，執行期錯誤又會附上整頁 Usage。
+func TestNoSubcommandOverridesPersistentPreRun(t *testing.T) {
+	root := newRootCmd()
+	require.NotNil(t, root.PersistentPreRun, "root 要負責設定 SilenceUsage")
+	var walk func(cmds []*cobra.Command)
+	walk = func(cmds []*cobra.Command) {
+		for _, c := range cmds {
+			assert.Nil(t, c.PersistentPreRun, "%s 不可自訂 PersistentPreRun", c.CommandPath())
+			assert.Nil(t, c.PersistentPreRunE, "%s 不可自訂 PersistentPreRunE", c.CommandPath())
+			walk(c.Commands())
+		}
+	}
+	walk(root.Commands())
 }

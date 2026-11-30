@@ -37,6 +37,8 @@ func newRootCmd() *cobra.Command {
 		// still get the usage text. From here on an error is about the run, and
 		// a full page of usage would bury the message. A missing required flag
 		// is checked after this hook, so keep usage for that case too.
+		// cobra runs only the nearest PersistentPreRun, so no subcommand may
+		// define its own (or this one is skipped); a test enforces that.
 		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
 			if cmd.ValidateRequiredFlags() == nil {
 				cmd.SilenceUsage = true

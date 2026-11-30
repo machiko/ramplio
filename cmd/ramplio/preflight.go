@@ -15,7 +15,8 @@ import (
 )
 
 // preflightTimeout caps the single probe request so a hung target can't stall
-// startup for long. A variable only so tests can shorten it.
+// startup for long. A variable only so tests can shorten it: tests overwrite
+// it, so tests in this package must not run in parallel (no t.Parallel).
 var preflightTimeout = 8 * time.Second
 
 // preflightTarget decides what single request to probe before a full run.
@@ -76,6 +77,11 @@ func preflightOnce(ctx context.Context, w io.Writer, cfg protocols.HTTPConfig, r
 
 	probeURL := maskURLForDisplay(req.URL) // display only; req is sent unmodified
 	res, trace := exec.ExecuteTraced(pctx, req)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		// Interrupted (Ctrl-C) while probing: the result says nothing about
+		// the target, so stop instead of reporting it and carrying on.
+		return res, fmt.Errorf("預檢被中斷：%w", ctxErr)
+	}
 	kind := metrics.ClassifyError(res.Error, res.StatusCode)
 
 	if !reporter.IsReachabilityFailure(kind) {
