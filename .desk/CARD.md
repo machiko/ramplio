@@ -1,68 +1,141 @@
-# CARD：run --url --vus N 改為短爬升後維持 N 個 VU
+# CARD：GUI 打開就能用、安全、而且有記憶（卡 G1）
 
-- 分支：`fix/vus-hold`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/vus-hold`）
-- 基準：`main` @ 78e3d6f
-- 規模：一般
-- 狀態：第 6 段 CI 全綠，待使用者合併
+- 分支：`feat/dashboard-g1`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/dashboard-g1`）
+- 基準：`main` @ d18958e（v3.5.0）
+- 規模：一般（含資安面：存取控制、綁定位址）
+- 狀態：第 1 段已確認（2026-11-30），進入第 2 段
 
 ## 規格
 
 ### Context
 
-`cmd/ramplio/run.go:694` 的 `runURL` 只給引擎一個 stage `{Duration: dur, Target: vus}`；`internal/engine/vu.go:60-90` 從 `prevTarget := 0` 線性內插到 stage.Target，所以整段時間都在爬升，平均只有約 N/2 個 VU，直到最後一刻才到 N。使用者以為「30 秒 50 VU」，實際平均約 25。`cmd/ramplio/verify.go:243` 是同一寫法。對照：`--rps`（`rateprofile.go` 的 `rateStages`）與 dashboard（`dashcontrol.go` 的 `buildOverrideStages`）都有明確的多段輪廓，並且 `--rps` 會印「負載輪廓」說明。
+v3.5.0 把 CLI 的易用性路線做完了，但網頁 GUI（`ramplio run --dashboard`）還是「連作者都不會用」。我開了一個 agy pane（`wA:pC`，唯讀 plan 模式），跟它論證了三輪，並請 Explore agent 獨立盤點 GUI。最後的共識是：先修「壞掉」和「不安全」，再加一個看得見的亮點；單一輸入框加 curl 留到下一張卡。理由是 GUI 要先能安全地收憑證，才能讓人貼 curl。
+
+### 實測與讀程式確認的問題
+
+| # | 問題 | 位置 |
+|---|---|---|
+| 1 | 開了 `--dashboard-token`，整頁就壞掉：前端的 fetch 和 WebSocket 都不帶 token，全部回 401，WS 每 2 秒重連一次 | `dashboard.html:3209`、`:3293` 等；`server.go:98` 的 `requireToken` 其實已經支援 Bearer 和 `?token=` |
+| 2 | 重新整理後結果消失：前端只有在 `view==='live'` 時收到 done 才會切到結果頁，但 `/api/status` 其實有 result | `dashboard.html:3248`、`:3260` |
+| 3 | 用 `--scenario` 啟動會卡在首頁：只設了 `setupMode`，沒切到 `view`；從首頁點進情境模式時，`clearScenario` 又把 CLI 載入的情境清掉 | `dashboard.html:3021`、`:3218`、`:3617` |
+| 4 | 印出 `http://[::]:9999`；綁定所有網卡、預設沒有 token；`CheckOrigin` 一律通過，`/api/*` 也不檢查來源 → 同網段的人，或開發者瀏覽器裡的惡意網頁，都能叫這台機器去壓測任意目標，甚至帶著已載入情境裡的憑證 | `listener.go:9`、`server.go:91`、`run.go:370-376` |
+| 5 | `/api/report` 寫好了，前端卻沒有按鈕 | `server.go:291`；前端搜尋不到 |
+| 6 | 只有手動上傳 baseline JSON 才會比較；GUI 跑完的結果不留存，也不會跟上一次比 | `dashcontrol.go:394`；`autohistory.go` 只有 CLI 在用 |
+| 7 | guided 模式的網址原樣透過 `/ws` 廣播，沒有遮罩 | `server.go:62` |
+
+### 共識的三張卡
+
+- **G1（本卡）：** 安全底座＋修好壞掉的流程＋自動留存與跟上次比較。
+- **G2：** 首頁改成單一輸入框（網址或 curl）＋header／body＋預檢＋寫入守門＋微調參數重跑。
+- **G3：** discover 結果一鍵轉成情境＋首頁列出最近的測試紀錄。
+
+### 規模
+
+一般，但含資安面：改到存取控制與綁定位址，所以獨立審查要包含資安。分支 `feat/dashboard-g1`，用獨立的 worktree，照七段走。
 
 ### 目標
 
-1. 新增共用函式（例如 `vuStages(vus int, dur time.Duration) []scenarios.Stage`，放 `rateprofile.go` 旁或新檔）：
-   - 爬升時間 `ramp = min(dur/10, 5s)`；stages = `[{ramp, N}, {dur-ramp, N}]`（不收尾）。
-   - `dur` 極短時不可產生 0 或負時長的 stage（例如 ramp 下限或 dur 太短時只給單一 hold stage——請選一種並寫進 Decisions；不可退回「整段線性爬升」）。
-2. `runURL` 與 `verify` 都改用此函式。
-3. `runURL` 開跑時印一行輪廓說明，例如「負載輪廓：爬升 3s（0→50 VU）→ 維持 27s（50 VU）」，風格對齊 `rateProfileLine`。
-4. CHANGELOG [Unreleased]「修正」：說明舊行為（整段線性爬升、平均約 N/2）、新行為；並註明升級後第一次 `run --url --vus` 的自動比較（卡 2a 的 history）會因負載變重而出現明顯差異，屬預期。
+1. **本機安全預設：**
+   - 新增 `--dashboard-host`，預設 `127.0.0.1`。
+   - 啟動時印出並自動開啟 `http://127.0.0.1:<port>/`；有 token 時網址帶 `?token=`。
+   - 綁定的不是 loopback 又沒有 token 時，拒絕啟動，並提示加 `--dashboard-token`。這跟 `--allow-write` 一樣是 fail-closed。
+2. **擋跨站請求：** 做一個共用的同源守門，套在 `/ws` 和所有 POST／DELETE 的 `/api/*`：
+   - `Sec-Fetch-Site` 存在、而且不是 `same-origin` 或 `none` → 403。
+   - `Origin` 存在、而且 host 不等於 `r.Host` → 403。
+   - 沒設 token 時，POST／DELETE 必須帶同源的 `Origin`。
+   - 不改各 API 原本的 Content-Type 契約（stop 沒帶、YAML、octet-stream 都維持原樣）。
+3. **前端串好 token：**
+   - 開頁時從 `?token=` 讀出，存進 `sessionStorage`，再用 `history.replaceState` 把網址列的 token 抹掉。
+   - 所有 fetch 帶 `Authorization: Bearer`，WS 帶 `?token=`。
+   - 重新整理後仍然有效。
+4. **狀態恢復：**
+   - 開頁或重新整理時，後端如果已經是 done（壓測或 discover 跑完），直接顯示該次的結果頁。
+   - 用 `--scenario` 啟動時，直接進情境預覽頁。
+   - 從首頁點進情境模式時，不清掉已經載入的情境。
+5. **結果頁加「下載 HTML 報告」：** 接到 `/api/report`，並帶上 token。
+6. **自動留存與跟上次比較：**
+   - 只做「URL 快速測試（VU／rate）」和「discover」兩種模式；判斷「同一個目標」直接沿用 CLI 的 `runTargetKey`／`discoverTargetKey`，所以 CLI 和 GUI 的紀錄互通。
+   - 沒中斷、沒加 `--no-history`（要傳進 dashboard）時，存進 `.ramplio/runs/`。
+   - 有手動上傳 baseline 時，以它為準；否則自動跟同目標的上一筆比較，點亮 run 結果頁原本就有的比較卡。
+   - `DiscoverResultSnap` 加 `Compare`，discover 結果頁也加一張比較卡。
+7. **遮罩：** `/ws` 廣播的 guided 網址改用 `maskURLForDisplay`。
 
 ### 非目標
 
-- 不改 `--rps`、scenario stages 語意、dashboard、引擎內插邏輯。
-- 不改 history 的同目標判定 key。
+- 不改首頁 5 選 1 的版面；不加 curl、header／body、預檢、寫入守門、微調參數重跑（留給 G2）。
+- guided 和情境（上傳或產生的）模式不做自動歷史，因為它們沒有穩定的 CLI 目標判斷依據。
+- 不做首頁最近紀錄清單（留給 G3）。
+- 不改 CDN 依賴，也不調整中英混雜的文案。
 
-### 驗收情境（給定／當／則／對應測試）
+### 驗收情境（給定／當／則）
 
-1. `vuStages(50, 30s)` → 兩段，第 1 段 3s／50，第 2 段 27s／50，總和 = 30s。→ `TestVUStagesShortRampThenHold`
-2. `vuStages(N, 100s)` → 爬升上限 5s。→ 同上表格驅動
-3. 極短 `dur`（例如 1s、10ms）→ 沒有 ≤0 的 stage、總和 = dur、最後一段 Target = N。→ 同上
-4. 實際跑：本機 httptest 上 `run --url --vus 10 -d 2s`（或直接驅動引擎），在時間過半時取樣 `ActiveVUs()` == 10（修前約 5，必須紅）。→ `TestRunURLHoldsTargetVUs`
-5. `run --url --vus 50 -d 30s` 的輸出含輪廓說明行（數字正確）。→ `TestRunURLPrintsVUProfile`
-6. `verify` 使用相同 stages（可用函式層級斷言或抽出建構函式測試）。→ `TestVerifyUsesVUStages`
-
-1、4、5 修前必須紅。
+1. **預設安全：** `run --dashboard` → 印出並開啟 `http://127.0.0.1:9999/`；從其他網卡位址連不上；帶跨站 `Origin` 的 POST `/api/run` 和 WS → 403；同源 → 正常。
+2. **對外開放要 token：** `--dashboard-host 0.0.0.0` 沒給 token → 拒絕啟動，exit 非 0，訊息提示 `--dashboard-token`；給了 token → 能啟動。
+3. **token 串好：** 帶 token 開啟網址 → 網址列變成 `/`、WS 連上、開跑和下載報告都不會 401；重新整理後仍然有效。
+4. **重新整理不丟結果：** run 和 discover 跑完後重新整理 → 停在結果頁，看得到指標和比較卡。
+5. **`--scenario` 直接進預覽：** 開啟後直接看到步驟預覽和 Run；從首頁點進情境模式也不會清掉。
+6. **下載報告：** 結果頁按鈕下載到 `ramplio-report.html`，有 token 時也能下載。
+7. **CLI 和 GUI 互通比較：** CLI 先 `run --url X --vus 5 -d 5s`，GUI 用相同參數再跑 → 結果頁自動出現「跟上一次比」；discover 同樣適用；手動上傳 baseline 時以它為準；`--no-history` 時不存也不比。
+8. **遮罩：** guided 模式的網址帶 `?token=SECRET` 時，`/ws` 訊息裡沒有 `SECRET`。
 
 ### 實作計畫（檔案）
 
-- `cmd/ramplio/rateprofile.go`（或新增 `cmd/ramplio/vuprofile.go`）：`vuStages`、`vuProfileLine`。
-- `cmd/ramplio/run.go`：`runURL` 改用、印輪廓。
-- `cmd/ramplio/verify.go`：改用。
-- 測試：新增 `cmd/ramplio/vuprofile_test.go`（或併入 `rateprofile_test.go`）。
-- `CHANGELOG.md`：[Unreleased]「修正」一條，不動歷史區塊。
+- `internal/dashboard/listener.go`：`newListener(host, port)`。
+- `internal/dashboard/server.go`：
+  - `New` 加 host；
+  - 新增同源守門 helper，套在 upgrader 的 `CheckOrigin` 和 POST／DELETE 路由；
+  - guided 網址改遮罩。遮罩函式在 `cmd/ramplio`，可以由 controller 先遮好再交出來，或把 `maskURLForDisplay` 搬到共用套件。先讀程式再決定，並記進 Decisions。
+- `internal/dashboard/controller.go`：`DiscoverResultSnap.Compare *CompareSnap`。
+- `internal/dashboard/templates/dashboard.html`：token 處理、開頁時恢復狀態、`--scenario` 直接進預覽、報告按鈕、discover 比較卡（沿用 `:2545` 的 compare-section）。
+- `cmd/ramplio/run.go`：
+  - 新增 `--dashboard-host`、非 loopback 沒 token 就拒絕；
+  - 印出並開啟 loopback 網址；
+  - 把 `noHistory` 傳進 dashboard。
+- `cmd/ramplio/dashcontrol.go`、`dashcontrol_discover.go`：結束時存紀錄並自動比較，重用 `autohistory.go` 的 `runTargetKey`／`discoverTargetKey`、`historyDir`、`history.List`／`Save`／`PreviousSameTarget`、`baseline.Compare`、`dashboard.CompareSnapFrom`。
+- **測試：**
+  - `internal/dashboard/server_test.go`：同源守門、非 loopback 綁定；
+  - `cmd/ramplio/dashcontrol_*_test.go`：自動留存、比較、`--no-history`、遮罩；
+  - 前端照既有慣例用 HTML 字串斷言，例如 `capacity_ui_test.go`；
+  - 端到端由主對話用瀏覽器實測。
+- `CHANGELOG.md` [Unreleased]：寫明行為變更——預設只綁本機、對外開放需要 token、沒 token 時 API 需要同源 Origin。
+- `README.md`／`docs`：dashboard 段落補上 `--dashboard-host`。
 
-先讀：`internal/engine/vu.go` 的內插與 stage 切換、`rateprofile.go` 與其測試、`run.go` 的 `runURL`／`watchRamp`、`verify.go`。
+**超出一天時的拆法：** 目標 6 拆成 G1b。目標 1–5、7 是安全和壞掉的流程，必須一起上。
 
 ### 完成檢查
 
-`go test ./cmd/ramplio/... -run 'VUStages|HoldsTargetVUs|PrintsVUProfile|VerifyUsesVUStages'`（修前紅、修後綠），接著 `go test -race ./...`、`go build ./...`、`go vet ./...`、`gofmt -l .`；golangci-lint 本機沒裝 → 待 CI 確認 ✅ PR #7 CI lint pass（避免 gocritic sloppyReassign、govet shadow）。
+`go test ./internal/dashboard/... ./cmd/ramplio/... -run 'Origin|Loopback|DashboardHost|DashboardHistory|DashboardCompare|GuidedMask|Restore|Report'` 先紅後綠，接著跑：
+
+- `go test -race ./...`
+- `go build ./...`
+- `go vet ./...`
+- `gofmt -l .`
+- golangci-lint：本機沒裝，待 CI 確認。
+
+### 驗證（端到端，主對話做）
+
+1. `ramplio mock-server --port 8080`，接著 `ramplio run --dashboard`，確認印出 `http://127.0.0.1:9999/` 並自動開啟瀏覽器。
+2. 在瀏覽器跑「快速測試」兩次 → 第二次出現「跟上一次比」；按 F5 仍停在結果頁；下載報告。
+3. `curl -X POST -H 'Origin: http://evil.example' localhost:9999/api/run` → 403。
+4. `--dashboard-host 0.0.0.0` 不給 token → 拒絕；給 token → 從網址進入，網址列被清掉，可以正常操作。
+5. `--scenario testdata/<既有情境>.yaml` → 直接進預覽頁。
+
+### 流程（備註）
+
+1. 照這份計畫在分支上寫 `.desk/CARD.md` 規格，請你確認。
+2. 開 worktree 和 pane，讓實作 agent 用 TDD 實作。
+3. 我跑測試並做瀏覽器實測。
+4. 派獨立審查，含資安面。
+5. 你同意後才 push 並開 PR。
+
+agy pane 會保留，實作期間可以繼續問它。
 
 ## Decisions
 
-- 2026-11-30 爬升方式：短爬升（min(D×10%, 5s)）後維持 N、不收尾（使用者選定）。理由：避免 N 大時一瞬間建大量連線造成假尖峰，又讓幾乎整段都在 N。
-- 2026-11-30 極短 dur：`ramp = min(dur/10, 5s)` 算出 0（dur < 10ns）時只給單一維持段 `{dur, N}`，不另設爬升下限。理由：引擎在 stage 結束時 `setVUs(stage.Target)` 強制到 N，單段維持不會退回整段線性爬升的平均 N/2；1ms 級的爬升段也無害（比 100ms tick 短時直接在邊界補到 N）。`dur ≤ 0` 不在本卡範圍，維持舊行為（單段原值）。
-- 2026-11-30 情境 4 防 flaky：`runURL` 不外露引擎，改從 httptest 伺服器端量「從第一個請求起算 [600ms, 1s) 窗內同時在途請求數的最大值」（每個請求停 20ms，VU 迴圈時在途數 ≈ active VU），斷言 == 10。不賭單一時間點；窗口起點離爬升結束（200ms）留 400ms 餘裕；加 `--no-preflight` 讓第一個請求就是引擎流量。修前窗內最大 6（約 N/2），修後 10；`-race -count=8` 連跑全綠。
-- 2026-11-30 情境 5 不真的跑 30s：`vuProfileLine(50, 30s)` 斷言完整字串，再實跑 `--vus 2 -d 300ms` 斷言 stdout 含對應輪廓行，證明 runURL 有印且數字來自同一函式。
-- 2026-11-30 情境 6：從 verify 抽出 `verifyRampConfig(url, vus, dur)`（verify.go 內，屬計畫檔案）以便函式層級斷言 stages。
-- 2026-11-30 輪廓行標點：規格例句用全形「：（）」，實作改用與 `rateProfileLine` 相同的半形「:()」，讓 `--vus` 與 `--rps` 兩種輪廓行一致（規格寫「風格對齊 rateProfileLine」）。
-- 2026-11-30 第 4 段審查無 CRITICAL／HIGH。MEDIUM-1 修正：情境 4 伺服器停留時間 20ms → 50ms，讓在途數更貼近 active VU、減少請求間空檔造成的低估；改回單段舊行為驗證仍紅（窗內最大在途 6），已還原。LOW-1、LOW-2 依審查建議不處理（影響很小）。
+- 2026-11-30 與 agy 三輪論證後定案：G1＝安全底座＋修壞掉流程＋自動留存比較；curl 單一輸入框延到 G2（需先有安全底座才能讓 GUI 收憑證）。
+- 2026-11-30 非 loopback 且無 token 時拒絕啟動（fail-closed，與 --allow-write 一致）。
+- 2026-11-30 自動歷史只做 URL 快速測試與 discover，key 沿用 CLI，guided／scenario 不做（無穩定 key）。
 
 ## History
 
 - 2026-11-30 開卡，規格經使用者確認。
-- 2026-11-30 第 2 段：先寫 `vuprofile_test.go`（情境 1–6）並放舊行為 stub，RED：情境 1/2/3 得單段、情境 4 窗內最大 6 VU、情境 5/6 失敗；實作 `vuStages`／`vuProfileLine`，runURL 與 verify 改用，CHANGELOG [Unreleased] 修正一條。第 3 段：完成檢查綠；`go test -race ./...`、`go build ./...`、`go vet ./...` 全過，`gofmt -l .` 無輸出。
-- 2026-11-30 第 4 段：獨立審查無 CRITICAL／HIGH。第 5 段第 1 輪：只修 MEDIUM-1（情境 4 停留 50ms）；暫改 `vuStages` 為單段舊行為 → `TestRunURLHoldsTargetVUs` 紅（expected 10、actual 6），還原後 `go test -race -count=5`（四個測試）5 輪全綠、`go vet ./...` 通過、`gofmt -l .` 無輸出。golangci-lint 待 CI 確認。
-- 2026-11-30 第 6 段：PR #7 CI 全綠（lint pass 21s、test pass 2m39s），golangci-lint 待 CI 確認項打勾；待使用者合併。
