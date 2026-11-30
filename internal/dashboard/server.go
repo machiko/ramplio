@@ -137,18 +137,18 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/ws", s.requireToken(s.handleWS))
 	mux.HandleFunc("/api/run", s.guardOrigin(s.requireToken(s.handleRun)))
 	mux.HandleFunc("/api/stop", s.guardOrigin(s.requireToken(s.handleStop)))
-	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/status", s.requireToken(s.handleStatus))
 	mux.HandleFunc("/api/scenario", s.guardOrigin(s.requireToken(s.handleScenario)))
 	mux.HandleFunc("/api/generate", s.guardOrigin(s.requireToken(s.handleGenerate)))
 	mux.HandleFunc("/api/import-har", s.guardOrigin(s.requireToken(s.handleImportHAR)))
-	mux.HandleFunc("/api/report", s.handleReport)
+	mux.HandleFunc("/api/report", s.requireToken(s.handleReport))
 	mux.HandleFunc("/api/discover", s.guardOrigin(s.requireToken(s.handleDiscover)))
 	mux.HandleFunc("/api/baseline", s.guardOrigin(s.requireToken(s.handleBaseline)))
 
 	// ReadHeaderTimeout guards against slowloris-style header stalls. Read/Write
 	// timeouts are deliberately omitted: /ws streams metrics on a long-lived
 	// connection that a WriteTimeout would sever.
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: s.guardHost(mux), ReadHeaderTimeout: 10 * time.Second}
 	s.ctx = ctx
 
 	ready := make(chan error, 1)
@@ -497,4 +497,37 @@ func (s *Server) guardOrigin(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// requestHostName 取出 Host header 的主機部分:去 port(沒有 port 就用原字串)、
+// 去 IPv6 的 []、去尾端的 '.'(FQDN 寫法 "localhost." 與 "localhost" 等價)。
+func requestHostName(hostport string) string {
+	h := hostport
+	if host, _, err := net.SplitHostPort(hostport); err == nil {
+		h = host
+	}
+	h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
+	return strings.TrimSuffix(h, ".")
+}
+
+// hostAllowed 擋 DNS rebinding:攻擊者網域解析到 127.0.0.1 時,瀏覽器送出的
+// Host 與 Origin 都是攻擊者網域、Sec-Fetch-Site 也是 same-origin,同源守門擋不住。
+// loopback 綁定時只接受本機名稱(localhost 或 loopback IP)。非 loopback 綁定
+// 必定有 token(CheckBind),使用者會用區網 IP 或主機名稱連進來,不做白名單。
+func (s *Server) hostAllowed(r *http.Request) bool {
+	if !isLoopbackHost(s.host) {
+		return true
+	}
+	return isLoopbackHost(requestHostName(r.Host))
+}
+
+// guardHost 把 hostAllowed 套在所有路由上(/、/ws、全部 /api/* 含 GET)。
+func (s *Server) guardHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.hostAllowed(r) {
+			http.Error(w, "forbidden: unexpected Host header", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

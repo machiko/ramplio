@@ -8,7 +8,7 @@ Ramplio 的所有重要變更都記錄於此。
 ## [Unreleased]
 
 ### 新增
-- **儀表板 `--dashboard-host`**: 指定綁定位址，預設 `127.0.0.1`。啟動時印出並自動開啟 `http://127.0.0.1:<port>/`（綁 `0.0.0.0`／`::` 時也印 loopback 網址），有 token 時網址帶 `?token=`。
+- **儀表板 `--dashboard-host`**: 指定綁定位址，預設 `127.0.0.1`。啟動時印出並自動開啟 `http://127.0.0.1:<port>/`（綁 `0.0.0.0`／`::` 時一律印 `127.0.0.1`），有 token 時網址帶 `?token=`。
 - **儀表板自動留存與跟上次比較**: 「快速測試（URL，VU／rate）」與「探測上限」跑完會照 CLI 的規則存進 `.ramplio/runs/`。判斷同一個目標的 key 跟 `run --url`／`discover` 共用，所以 CLI 跟儀表板的紀錄互通。結果頁會自動出現「跟上一次比」卡片，探測結果頁也新增比較卡。手動上傳的 baseline 優先。被停止的測試不存；`--no-history` 時不存也不比。guided 與情境模式不做自動留存。
 - **結果頁「下載 HTML 報告」按鈕**: 接到原本就有的 `/api/report`，有 token 時也能下載。
 
@@ -22,6 +22,8 @@ Ramplio 的所有重要變更都記錄於此。
 - **儀表板預設只綁本機**: 以前綁所有網卡（`:9999`），同網段的人都連得到；現在預設是 `127.0.0.1`。要讓其他機器連進來，必須明確加 `--dashboard-host`。
 - **對外開放必須設 token**: `--dashboard-host` 不是 loopback 又沒給 `--dashboard-token` 時拒絕啟動，exit 非 0，訊息會提示加 `--dashboard-token`。這跟 `--allow-write` 一樣是 fail-closed。
 - **擋跨站請求**: `/ws` 與所有 POST／DELETE 的 `/api/*` 都要過同源守門。`Sec-Fetch-Site` 不是 `same-origin`／`none`，或 `Origin` 跟連線的 host 不同（含 `Origin: null`）時回 403，帶了正確 token 也一樣。**沒設 token 時，POST／DELETE 必須帶同源的 `Origin`**，所以直接用 curl 或腳本呼叫 `/api/run` 之類的端點會被拒絕；要用腳本控制請設 `--dashboard-token`，並帶 `Authorization: Bearer`（不必帶 Origin）。各 API 原本的 Content-Type 契約不變。
+- **擋 DNS rebinding**: 綁 loopback 時（預設），所有路由（`/`、`/ws`、全部 `/api/*`，GET 也一樣）只接受 `Host` 為 `localhost`、`127.0.0.1`（或其他 loopback IP）、`[::1]` 的請求，其他一律 403。用自訂主機名稱指向本機的連法（例如 `/etc/hosts` 裡的 `myapp.test`）會被拒絕，請改用上面三種網址。綁其他位址（必定有 token）時不檢查 Host。
+- **設了 token 時，`/api/status` 與 `/api/report` 也要 token**: 以前這兩個唯讀端點不檢查 token，同網段的人讀得到最近一次的結果與報告。現在跟其他 API 一樣，要帶 `Authorization: Bearer` 或 `?token=`。沒設 token 時不變。
 
 ---
 

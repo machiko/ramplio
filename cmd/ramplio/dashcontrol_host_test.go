@@ -32,7 +32,7 @@ func TestDashboardHost_BrowserURL(t *testing.T) {
 	cases := []struct{ addr, token, want string }{
 		{"127.0.0.1:9999", "", "http://127.0.0.1:9999/"},
 		{"0.0.0.0:9999", "a b&c", "http://127.0.0.1:9999/?token=a+b%26c"},
-		{"[::]:9999", "", "http://[::1]:9999/"},
+		{"[::]:9999", "", "http://127.0.0.1:9999/"},
 		{"192.168.1.5:9999", "t", "http://192.168.1.5:9999/?token=t"},
 	}
 	for _, c := range cases {

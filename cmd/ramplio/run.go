@@ -366,17 +366,16 @@ func dashRecordDir(noHistory bool) string {
 }
 
 // dashboardBrowserURL 是印出與自動開啟的網址:綁在未指定位址(0.0.0.0/::)時
-// 改用 loopback,本機一定連得到;有 token 時帶 ?token=,前端讀進後會從網址列抹掉。
+// 改用 127.0.0.1,本機一定連得到;有 token 時帶 ?token=,前端讀進後會從網址列抹掉。
 func dashboardBrowserURL(addr, token string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		host, port = addr, ""
 	}
+	// 綁 0.0.0.0／:: 時一律印 127.0.0.1::: 在雙堆疊下也接受 IPv4 連線,
+	// 而且與預設綁定時印的網址一致,不會因綁定寫法不同而變成 [::1]。
 	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
 		host = "127.0.0.1"
-		if ip.To4() == nil {
-			host = "::1"
-		}
 	}
 	u := neturl.URL{Scheme: "http", Host: host, Path: "/"}
 	if port != "" {
