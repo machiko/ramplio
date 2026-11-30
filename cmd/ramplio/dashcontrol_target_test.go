@@ -413,3 +413,154 @@ func TestDashboardHeaders_NoLeak(t *testing.T) {
 		assert.NotContains(t, text, pwd, "%s 含 body 內容", name)
 	}
 }
+
+// ── 第 5 段第 1 輪(審查 H1、M1、M2、L4) ──
+
+// 審查 H1:guided 也要寫入守門。方法以實際要送的為準(空白時 checkout-like 預設 POST)。
+func TestWriteGuard_GuidedBlocksWriteWithoutConfirm(t *testing.T) {
+	cases := map[string]dashboard.GuidedProfile{
+		"explicit DELETE":       {Method: "DELETE", ScenarioKind: "api"},
+		"checkout-like default": {ScenarioKind: "checkout-like"},
+		"padded lower post":     {Method: " post ", ScenarioKind: "browse"},
+	}
+	for name, p := range cases {
+		t.Run(name, func(t *testing.T) {
+			rt := newRecordingTarget(t)
+			c := newDashController(protocols.DefaultHTTPConfig(), nil)
+			p.URL, p.ConcurrentUsers, p.TrafficShape = rt.srv.URL, 1, "steady"
+			err := c.Start(dashboard.RunRequest{Profile: &p})
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, dashboard.ErrInvalidRequest), "guided 寫入守門應回 ErrInvalidRequest: %v", err)
+			assert.Equal(t, dashboard.StateIdle, c.State())
+			assert.Nil(t, c.ActiveGuidedProfile())
+			time.Sleep(200 * time.Millisecond)
+			assert.Zero(t, rt.count.Load(), "被擋下時不得送出任何請求")
+		})
+	}
+}
+
+// 審查 H1 正向:帶 allow_write 的 guided 寫入照常開跑,送出的是實際方法。
+func TestWriteGuard_GuidedAllowedWithConfirm(t *testing.T) {
+	rt := newRecordingTarget(t)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	err := c.Start(dashboard.RunRequest{AllowWrite: true, Profile: &dashboard.GuidedProfile{
+		URL: rt.srv.URL, ScenarioKind: "checkout-like", ConcurrentUsers: 1, TrafficShape: "steady",
+	}})
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Stop(); waitDashDone(t, c, dashHistoryWait) })
+	assert.Equal(t, "POST", rt.waitFirst(t).Method)
+}
+
+// guided 的 GET 不需要確認(既有 guided 流程不受影響)。
+func TestWriteGuard_GuidedReadNeedsNoConfirm(t *testing.T) {
+	rt := newRecordingTarget(t)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	require.NoError(t, c.Start(dashboard.RunRequest{Profile: &dashboard.GuidedProfile{
+		URL: rt.srv.URL, ScenarioKind: "api", ConcurrentUsers: 1, TrafficShape: "steady",
+	}}))
+	t.Cleanup(func() { c.Stop(); waitDashDone(t, c, dashHistoryWait) })
+}
+
+// 審查 M2:寫入判定的邊界——方法前後空白、大小寫混用、X-HTTP-Method 覆寫。
+func TestWriteGuard_MethodNormalizationTable(t *testing.T) {
+	cases := []struct {
+		name    string
+		method  string
+		headers map[string]string
+	}{
+		{"padded lower delete", " delete ", nil},
+		{"mixed case post", "PoSt", nil},
+		{"mixed case patch", "patch", nil},
+		{"X-HTTP-Method override", "GET", map[string]string{"X-HTTP-Method": "DELETE"}},
+		{"lowercase override name", "get", map[string]string{"x-http-method-override": "PUT"}},
+	}
+	for _, tc := range cases {
+		t.Run("run/"+tc.name, func(t *testing.T) {
+			rt := newRecordingTarget(t)
+			c := newDashController(protocols.DefaultHTTPConfig(), nil)
+			err := c.Start(dashboard.RunRequest{URL: rt.srv.URL, Method: tc.method, Headers: tc.headers, VUs: 1, Duration: "3s"})
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, dashboard.ErrInvalidRequest), "%v", err)
+			time.Sleep(100 * time.Millisecond)
+			assert.Zero(t, rt.count.Load())
+		})
+		t.Run("discover/"+tc.name, func(t *testing.T) {
+			rt := newRecordingTarget(t)
+			c := newDashController(protocols.DefaultHTTPConfig(), nil)
+			err := c.StartDiscover(dashboard.DiscoverRequest{URL: rt.srv.URL, Method: tc.method, Headers: tc.headers, MaxRPS: 5, ProbeDuration: "1s"})
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, dashboard.ErrInvalidRequest), "%v", err)
+			time.Sleep(100 * time.Millisecond)
+			assert.Zero(t, rt.count.Load())
+		})
+	}
+	// 方法大小寫混用且已確認時,送出的是正規化後的大寫方法
+	rt := newRecordingTarget(t)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	require.NoError(t, c.Start(dashboard.RunRequest{URL: rt.srv.URL, Method: " pAtCh ", AllowWrite: true, RPS: 5, Duration: "30s"}))
+	t.Cleanup(func() { c.Stop(); waitDashDone(t, c, dashHistoryWait) })
+	assert.Equal(t, "PATCH", rt.waitFirst(t).Method)
+}
+
+// 審查 M1:header 名稱與值要合法;不分大小寫重複的名稱也拒絕。錯誤訊息不得帶值。
+func TestWriteGuard_InvalidHeadersRejected(t *testing.T) {
+	const secret = "SECRETVALUE"
+	cases := map[string]map[string]string{
+		"CRLF in value":        {"X-A": secret + "\r\nX-Injected: 1"},
+		"LF in value":          {"X-A": secret + "\nX"},
+		"NUL in value":         {"X-A": secret + "\x00"},
+		"empty name":           {"": secret},
+		"space in name":        {"X A": secret},
+		"colon in name":        {"X:A": secret},
+		"non-ascii name":       {"X-名稱": secret},
+		"case-insensitive dup": {"x-a": secret, "X-A": secret + "2"},
+	}
+	for name, h := range cases {
+		t.Run("run/"+name, func(t *testing.T) {
+			rt := newRecordingTarget(t)
+			c := newDashController(protocols.DefaultHTTPConfig(), nil)
+			err := c.Start(dashboard.RunRequest{URL: rt.srv.URL, Headers: h, VUs: 1, Duration: "3s"})
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, dashboard.ErrInvalidRequest), "%v", err)
+			assert.NotContains(t, err.Error(), secret, "錯誤訊息不得回顯 header 值")
+			time.Sleep(100 * time.Millisecond)
+			assert.Zero(t, rt.count.Load())
+		})
+		t.Run("discover/"+name, func(t *testing.T) {
+			rt := newRecordingTarget(t)
+			c := newDashController(protocols.DefaultHTTPConfig(), nil)
+			err := c.StartDiscover(dashboard.DiscoverRequest{URL: rt.srv.URL, Headers: h, MaxRPS: 5, ProbeDuration: "1s"})
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, dashboard.ErrInvalidRequest), "%v", err)
+			assert.NotContains(t, err.Error(), secret)
+			time.Sleep(100 * time.Millisecond)
+			assert.Zero(t, rt.count.Load())
+		})
+	}
+}
+
+// 合法 header(含 tab、obs-text 值與常見 token 字元名稱)照常通過。
+func TestWriteGuard_ValidHeadersAccepted(t *testing.T) {
+	rt := newRecordingTarget(t)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	h := map[string]string{"X-Trace_ID.v2!#$%&'*+^`|~": "a\tb", "Accept-Language": "zh-TW", "X-Empty": ""}
+	require.NoError(t, c.Start(dashboard.RunRequest{URL: rt.srv.URL, Headers: h, RPS: 5, Duration: "30s"}))
+	t.Cleanup(func() { c.Stop(); waitDashDone(t, c, dashHistoryWait) })
+	assert.Equal(t, "zh-TW", rt.waitFirst(t).Header.Get("Accept-Language"))
+}
+
+// 審查 L4:快速測試與 discover 也只接受 http(s) 網址。
+func TestWriteGuard_NonHTTPURLRejected(t *testing.T) {
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	for _, u := range []string{"ftp://example.com/", "example.com/path", "file:///etc/passwd", "http://"} {
+		t.Run(u, func(t *testing.T) {
+			err := c.Start(dashboard.RunRequest{URL: u, VUs: 1, Duration: "3s"})
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, dashboard.ErrInvalidRequest), "run: %v", err)
+			err = c.StartDiscover(dashboard.DiscoverRequest{URL: u, MaxRPS: 5, ProbeDuration: "1s"})
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, dashboard.ErrInvalidRequest), "discover: %v", err)
+			assert.Equal(t, dashboard.StateIdle, c.State())
+		})
+	}
+}

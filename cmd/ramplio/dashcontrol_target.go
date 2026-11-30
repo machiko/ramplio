@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
 	"github.com/machiko/ramplio/v3/internal/curlparse"
@@ -112,4 +113,66 @@ func checkWriteAllowed(method string, headers map[string]string, allowWrite bool
 	}
 	return invalidf("header 帶有方法覆寫(%s),伺服器可能當成寫入處理:請勾選確認後再開跑",
 		strings.Join(curlparse.MethodOverrideHeaderNames(headers), "、"))
+}
+
+// validateHeaders 檢查 GUI 送來的 header:名稱是 RFC 9110 token、值不含控制字元
+// (tab 除外,與 golang.org/x/net/http/httpguts 的規則相同;go.mod 沒有 x/net,
+// 不為此新增相依),且名稱不分大小寫不得重複。錯誤訊息只寫名稱,不寫值。
+func validateHeaders(headers map[string]string) error {
+	seen := make(map[string]string, len(headers))
+	for _, name := range sortedHeaderNames(headers) {
+		if !isHeaderToken(name) {
+			return invalidf("header 名稱 %q 格式不對:只能用英數與 !#$%%&'*+-.^_`|~,不能有空白或冒號", name)
+		}
+		if !isHeaderValue(headers[name]) {
+			return invalidf("header %s 的值含換行或控制字元", name)
+		}
+		lower := strings.ToLower(name)
+		if prev, dup := seen[lower]; dup {
+			return invalidf("header %s 與 %s 重複(名稱不分大小寫)", prev, name)
+		}
+		seen[lower] = name
+	}
+	return nil
+}
+
+func sortedHeaderNames(headers map[string]string) []string {
+	names := make([]string, 0, len(headers))
+	for k := range headers {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// isHeaderToken:非空,且每個字元都是 RFC 9110 的 tchar。
+func isHeaderToken(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if !isTokenChar(name[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isTokenChar(b byte) bool {
+	switch {
+	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
+		return true
+	}
+	return strings.IndexByte("!#$%&'*+-.^_`|~", b) >= 0
+}
+
+// isHeaderValue:不含 CTL(0x00–0x1F、0x7F),水平 tab 例外;obs-text(>=0x80)允許。
+func isHeaderValue(v string) bool {
+	for i := 0; i < len(v); i++ {
+		b := v[i]
+		if (b < 0x20 && b != '\t') || b == 0x7f {
+			return false
+		}
+	}
+	return true
 }

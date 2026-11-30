@@ -19,6 +19,12 @@ func (c *dashController) StartDiscover(req dashboard.DiscoverRequest) error {
 	if req.URL == "" {
 		return invalidf("url is required")
 	}
+	if urlErr := checkHTTPURL(req.URL); urlErr != nil {
+		return invalidf("網址無法使用:%v", urlErr)
+	}
+	if err := validateHeaders(req.Headers); err != nil {
+		return err
+	}
 	tol := 2 * time.Second
 	if req.Tolerance != "" {
 		var err error

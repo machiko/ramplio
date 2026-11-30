@@ -179,11 +179,11 @@ type Controller interface {
 	// StartDiscover launches a capacity discovery probe in the background.
 	// Returns an error if a test is already running or if req is invalid.
 	StartDiscover(req DiscoverRequest) error
-	// DiscoverProgress returns accumulated probe results, the final result (non-nil when done),
-	// the currently running probe (non-nil while a probe is in progress), the planned probe
-	// sequence, and whether the controller is currently in discover mode.
 	// ParseTarget 把首頁貼上的網址或 curl 解析成預覽;無法解析時回包住
 	// ErrInvalidRequest 的錯誤(訊息是給使用者看的中文,不含 header 值)。
 	ParseTarget(input string) (TargetPreview, error)
+	// DiscoverProgress returns accumulated probe results, the final result (non-nil when done),
+	// the currently running probe (non-nil while a probe is in progress), the planned probe
+	// sequence, and whether the controller is currently in discover mode.
 	DiscoverProgress() (probes []DiscoverProbeSnap, result *DiscoverResultSnap, current *DiscoverCurrentSnap, probeSeq []int, active bool)
 }

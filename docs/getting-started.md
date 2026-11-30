@@ -294,7 +294,11 @@ request is carried into that setup page. Requests that may change data — any
 method other than GET/HEAD/OPTIONS, or a method-override header such as
 `X-HTTP-Method-Override` — need the confirmation box ticked before either
 button works. The server enforces the same rule: `/api/run` and
-`/api/discover` return 400 without `"allow_write": true` and send nothing.
+`/api/discover` return 400 without `"allow_write": true` and send nothing. The
+guided wizard (帶我設定) follows the same rule — its checkout-like scenario
+defaults to POST and needs the box ticked. Like the CLI, the check only looks at
+the method and method-override headers: a `?_method=` query parameter or a
+`_method` field in a form body is not detected, so confirm such targets yourself.
 Header values and bodies never appear in the live stream, `/api/status`,
 run records or the server log.
 

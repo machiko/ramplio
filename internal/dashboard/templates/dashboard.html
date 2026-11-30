@@ -2157,9 +2157,13 @@
               我們將模擬 <strong>{{ guided.concurrent_users }} 位用戶</strong>以「<strong>{{ shapeLabel(guided.traffic_shape) }}</strong>」模式訪問你的服務，測試時間約 <strong>{{ wizardDuration }}</strong>。
             </div>
 
+            <div v-if="guidedNeedsConfirm" class="write-confirm" style="margin-bottom: 14px">
+              ⚠ 這個測試會用 {{ guidedMethod }} 對目標送出請求，可能會改動資料。
+              <label><input type="checkbox" v-model="guided.allowWrite" /> 我了解這會對目標送出大量寫入請求，可能改動資料</label>
+            </div>
             <div class="wizard-nav">
               <button type="button" class="btn-back" @click="wizardStep--">← 上一步</button>
-              <button type="button" class="btn-run" style="flex:1" :disabled="submitting" @click="startGuided">
+              <button type="button" class="btn-run" style="flex:1" :disabled="submitting || (guidedNeedsConfirm && !guided.allowWrite)" @click="startGuided">
                 {{ submitting ? 'Starting…' : '▶ 開始測試' }}
               </button>
             </div>
@@ -3203,7 +3207,7 @@
 </div>
 
 <script>
-const { createApp, ref, reactive, computed, onMounted, onUnmounted, nextTick } = Vue;
+const { createApp, ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
 const MAX_PTS = 120;
 
 createApp({
@@ -3252,6 +3256,7 @@ createApp({
     const guided = reactive({
       url: '', method: 'GET', scenario_kind: 'api',
       concurrent_users: 100, target_latency_ms: 3000, traffic_shape: 'steady',
+      allowWrite: false, // 寫入型方法的勾選確認(卡 G2a 審查 H1)
     });
     const activeGuidedProfile = ref(null); // received from WS while guided test runs
 
@@ -3346,6 +3351,14 @@ createApp({
       form.uncertain || isWriteRequest(form.method, parseHeaderText(form.headersText).headers));
     const discoverNeedsConfirm = computed(() =>
       discoverForm.uncertain || isWriteRequest(discoverForm.method, parseHeaderText(discoverForm.headersText).headers));
+    // guided 實際要送的方法:沒填時 checkout-like 預設 POST(與後端 GuidedMethod 相同)
+    const guidedMethod = computed(() => guided.method || (guided.scenario_kind === 'checkout-like' ? 'POST' : 'GET'));
+    const guidedNeedsConfirm = computed(() => isWriteRequest(guidedMethod.value, {}));
+
+    // 勾選確認只對當下的目標有效:改網址或方法就要重新勾(審查 M3)
+    watch(() => [form.url, form.method], () => { form.allowWrite = false; });
+    watch(() => [discoverForm.url, discoverForm.method], () => { discoverForm.allowWrite = false; });
+    watch(() => [guided.url, guided.method, guided.scenario_kind], () => { guided.allowWrite = false; });
 
     async function parseHomeInput() {
       parsing.value = true;
@@ -3364,6 +3377,8 @@ createApp({
           warnings: d.warnings || [], uncertain: !!d.uncertain,
           editing: false, allowWrite: false,
         });
+        // 原始 curl 可能含憑證,解析成功後不留在畫面上(審查 L2);失敗時保留讓使用者修改
+        homeInput.value = '';
       } catch (err) {
         parseError.value = err.message || 'Connection error';
       } finally {
@@ -3372,16 +3387,19 @@ createApp({
     }
 
     // 兩顆按鈕把解析結果(含寫入確認)帶入對應的設定頁
-    function launchFromHome(mode) {
+    async function launchFromHome(mode) {
       if (!canLaunchFromHome.value) return;
       const dst = mode === 'discover' ? discoverForm : form;
       Object.assign(dst, {
         url: target.url, method: target.method, headersText: target.headersText,
-        body: target.body, uncertain: target.uncertain, allowWrite: target.allowWrite,
+        body: target.body, uncertain: target.uncertain,
       });
       formError.value = '';
       setupMode.value = mode;
       view.value = 'setup';
+      // 改網址/方法會觸發 watcher 把確認重設為 false;等 watcher 跑完再帶入首頁的確認
+      await nextTick();
+      dst.allowWrite = target.allowWrite;
     }
 
     function clearCarried(f) {
@@ -3695,7 +3713,7 @@ createApp({
       try {
         const profile = {
           url: guided.url,
-          method: guided.method || (guided.scenario_kind === 'checkout-like' ? 'POST' : 'GET'),
+          method: guidedMethod.value,
           concurrent_users: guided.concurrent_users,
           target_latency_ms: guided.target_latency_ms,
           traffic_shape: guided.traffic_shape,
@@ -3704,7 +3722,7 @@ createApp({
         const res = await apiFetch('/api/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ profile }),
+          body: JSON.stringify({ profile, allow_write: guided.allowWrite }),
         });
         if (!res.ok) { formError.value = await res.text(); return; }
         testMode.value = 'guided';
@@ -4286,6 +4304,7 @@ createApp({
       cmpWord, cmpConclusion,
       HTTP_METHODS, homeInput, parsing, parseError, target, targetHeaderError,
       homeNeedsConfirm, canLaunchFromHome, quickNeedsConfirm, discoverNeedsConfirm,
+      guidedMethod, guidedNeedsConfirm,
       parseHomeInput, launchFromHome, clearCarried, maskedHeaderList, byteLength,
     };
   },

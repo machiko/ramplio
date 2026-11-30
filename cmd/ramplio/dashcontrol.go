@@ -131,7 +131,7 @@ func (c *dashController) Stop() {
 func (c *dashController) Start(req dashboard.RunRequest) error {
 	// Guided wizard mode takes priority when a profile is attached.
 	if req.Profile != nil {
-		return c.startGuided(req.Profile)
+		return c.startGuided(req.Profile, req.AllowWrite)
 	}
 
 	// Read scenario mode flag without holding write lock so validateRunRequest
@@ -145,6 +145,9 @@ func (c *dashController) Start(req dashboard.RunRequest) error {
 	method := resolveDashMethod(req.Method, req.Body)
 	if !isScenario {
 		if err := validateRunRequest(req); err != nil {
+			return err
+		}
+		if err := validateHeaders(req.Headers); err != nil {
 			return err
 		}
 		if err := checkWriteAllowed(method, req.Headers, req.AllowWrite); err != nil {
@@ -271,16 +274,21 @@ func (c *dashController) Start(req dashboard.RunRequest) error {
 }
 
 // startGuided launches a test translated from a PM-facing GuidedProfile.
-func (c *dashController) startGuided(p *dashboard.GuidedProfile) error {
+// 寫入守門與快速測試相同,以實際要送的方法判定(空白時依情境種類,
+// checkout-like 預設 POST);沒有 allowWrite 就在取鎖、送出任何請求之前拒絕。
+func (c *dashController) startGuided(p *dashboard.GuidedProfile, allowWrite bool) error {
 	if p.URL == "" {
-		return fmt.Errorf("url is required")
+		return invalidf("url is required")
 	}
 
-	plan := dashboard.TranslateProfile(*p)
-	method := strings.ToUpper(p.Method)
+	method := strings.ToUpper(strings.TrimSpace(p.Method))
 	if method == "" {
 		method = dashboard.GuidedMethod(p.ScenarioKind)
 	}
+	if err := checkWriteAllowed(method, nil, allowWrite); err != nil {
+		return err
+	}
+	plan := dashboard.TranslateProfile(*p)
 	steps := []engine.RampStep{{
 		Request: protocols.Request{Method: method, URL: p.URL},
 	}}
@@ -372,6 +380,9 @@ func compareWithUploaded(before baseline.Baseline, after baseline.Baseline) *das
 func validateRunRequest(req dashboard.RunRequest) error {
 	if req.URL == "" {
 		return invalidf("url is required")
+	}
+	if urlErr := checkHTTPURL(req.URL); urlErr != nil {
+		return invalidf("網址無法使用:%v", urlErr)
 	}
 	if req.RPS > 0 && req.VUs > 1 {
 		return invalidf("vus and rps are mutually exclusive")
