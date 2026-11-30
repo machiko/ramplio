@@ -3,7 +3,7 @@
 - 分支：`fix/error-preflight-ux`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/error-preflight-ux`）
 - 基準：`main` @ 0edb8ca
 - 規模：一般
-- 狀態：第 5 段第 1 輪修正完成（2026-11-30），待第 4 段複審
+- 狀態：第 4 段複審通過，待使用者同意 push 與開 PR
 
 ## 規格
 
@@ -82,6 +82,8 @@
 - 2026-11-30 第 5 段 M1：`preflightOnce` 在送完請求後檢查**呼叫端**的 ctx（不是預檢自己的逾時 ctx），已取消就回傳 `預檢被中斷：%w` 包住 `ctx.Err()`，不分類、不印任何結果。`runDiscover` 沒有另加「預檢後檢查 ctx」：預檢回錯誤就直接 return，等效且不重複；預檢回 nil 到開始探測之間被中斷的極短窗口，交給既有的 interrupted 處理（不存歷史、`--save-scenario` 拒寫；`--save-baseline` 仍照既有行為寫出部分結果，不在本卡範圍）。blockWrite 與 run 走同一函式，一併受益；單一入口寫入型被中斷時因此改為 exit 1（原本會印未回應訊息再 exit 0）。
 - 2026-11-30 第 5 段 M2、M3、L1：這三項是補測試覆蓋，實作已符合，測試加上時就是綠（不是修 bug）。M2(a) 用 POST＋`--allow-write`＋`-H`＋`--body`，同時涵蓋「加了 --allow-write 的寫入型先預檢再探測」。
 - 2026-11-30 第 5 段 L2、L3：`preflightTimeout` 註解標明不可平行測試；CHANGELOG 補旗標錯誤的輸出順序與無 `Error:` 前綴，另補一句預檢期間 Ctrl-C 不探測不寫檔（M1 的對外行為）。
+- 2026-11-30 第 5 段第 2 輪 M1'：`TestDiscoverPreflightSendsHeadersThenProbes` 原本只驗第一發帶 header／body，但探測自己的第一發也帶，拿掉預檢仍會綠；加斷言「預檢通過」出現且早於「正在探測」，確保第一發真的是預檢。
+- 2026-11-30 複審 LOW 不處理：(1) 預檢回 nil 到開始探測之間被中斷的微秒級空檔，交給既有 interrupted 處理；(2) 錯誤訊息中英混用（例如 `預檢被中斷：context canceled`、`目標無法連線（conn_refused）`），沿用既有錯誤類別字串，不在本卡改；(3) run 路徑的預檢用 `cmd.Context()`，預檢期間沒有掛訊號 ctx，中斷檢查實際上不會觸發（Ctrl-C 直接結束行程），行為與修前相同。
 
 ## History
 
@@ -92,3 +94,5 @@
 - 2026-11-30 第 4 段獨立審查：無 CRITICAL／HIGH；M1–M3、L1–L3 進第 5 段。
 - 2026-11-30 第 5 段第 1 輪：先加 6 個測試。M1 兩個紅、原因符合預期：`TestPreflightCanceledReturnsError` 得到 `An error is expected but got nil`；`TestDiscoverCanceledDuringPreflightWritesNothing` 輸出「⚠ 預檢沒有收到回應（other，…），照樣開始測試」後接「正在探測吞吐容量…」與容量報告，回傳 nil。M2(a)(b)、M3、L1 加上即綠。修正後完成檢查加新測試全綠（含既有 `TestSaveScenarioRefusesInterrupted*`）；`go test -race ./...` 16 個套件全 ok（cmd/ramplio 重跑 122s，其餘 cached）；`go build ./...`、`go vet ./...` ok；`gofmt -l .` 無輸出；golangci-lint 待 CI 確認。
 - 2026-11-30 第 5 段 commit：ca50cd6（fix：preflight 中斷＋測試＋註解）、9c0a583（docs：CHANGELOG）。
+- 2026-11-30 第 4 段複審：無 CRITICAL／HIGH；M1' 進第 5 段第 2 輪，LOW 三項不處理（見 Decisions）。
+- 2026-11-30 第 5 段第 2 輪：加順序斷言後，暫時拿掉 `runDiscover` 的預檢確認轉紅——`TestDiscoverPreflightSendsHeadersThenProbes` 失敗於 `"-1" is not greater than or equal to "0"`（Messages：要先印預檢結果），即輸出沒有「預檢通過」；還原 discover.go（`git diff` 無差異）後同測試綠。完成檢查全綠；`go vet ./...` ok；`gofmt -l .` 無輸出。commit：a441bcd（test：順序斷言）。
