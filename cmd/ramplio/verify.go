@@ -15,7 +15,6 @@ import (
 	"github.com/machiko/ramplio/v3/internal/engine"
 	"github.com/machiko/ramplio/v3/internal/metrics"
 	"github.com/machiko/ramplio/v3/internal/protocols"
-	"github.com/machiko/ramplio/v3/internal/scenarios"
 	"github.com/spf13/cobra"
 )
 
@@ -239,11 +238,7 @@ func newVerifyCmd() *cobra.Command {
 			defer signal.Stop(sigs)
 
 			col := metrics.NewCollector(vus * 2)
-			eng := engine.NewRamp(engine.RampConfig{
-				Stages:   []scenarios.Stage{{Duration: dur, Target: vus}},
-				Steps:    []engine.RampStep{{Request: protocols.Request{Method: "GET", URL: url}}},
-				Executor: protocols.NewHTTPExecutor(protocols.DefaultHTTPConfig()),
-			}, col)
+			eng := engine.NewRamp(verifyRampConfig(url, vus, dur), col)
 			sum := eng.Run(ctx)
 
 			if sum.Total < minVerifySamples {
@@ -281,4 +276,13 @@ func newVerifyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&duration, "duration", "3s", "施壓時長")
 	cmd.Flags().IntVar(&vus, "vus", 10, "並發虛擬使用者數")
 	return cmd
+}
+
+// verifyRampConfig 組裝 verify 對 mock 目標施壓的引擎設定。
+func verifyRampConfig(url string, vus int, dur time.Duration) engine.RampConfig {
+	return engine.RampConfig{
+		Stages:   vuStages(vus, dur),
+		Steps:    []engine.RampStep{{Request: protocols.Request{Method: "GET", URL: url}}},
+		Executor: protocols.NewHTTPExecutor(protocols.DefaultHTTPConfig()),
+	}
 }
