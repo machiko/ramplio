@@ -3,7 +3,7 @@
 - 分支：`feat/dashboard-g1`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/dashboard-g1`）
 - 基準：`main` @ d18958e（v3.5.0）
 - 規模：一般（含資安面：存取控制、綁定位址）
-- 狀態：第 1 段已確認（2026-11-30），進入第 2 段
+- 狀態：第 2、3 段完成（2026-11-30，commit fa6d660）：完成檢查與 `go test -race ./...`／build／vet／gofmt 全綠；golangci-lint 待 CI 確認。下一步：主對話瀏覽器端到端實測，再進第 4 段獨立審查（含資安）
 
 ## 規格
 
@@ -99,6 +99,12 @@ v3.5.0 把 CLI 的易用性路線做完了，但網頁 GUI（`ramplio run --dash
   - 端到端由主對話用瀏覽器實測。
 - `CHANGELOG.md` [Unreleased]：寫明行為變更——預設只綁本機、對外開放需要 token、沒 token 時 API 需要同源 Origin。
 - `README.md`／`docs`：dashboard 段落補上 `--dashboard-host`。
+- **實作時補進計畫的檔案**（理由見 Decisions）：
+  - `cmd/ramplio/autohistory.go`：把 `recordAndDiff` 的「存檔＋找上一筆＋比較」抽成 `saveAndCompare`，讓 CLI 與 GUI 共用。
+  - `internal/dashboard/compare_snap.go`：`CompareSnap.AutoPrevious`。
+  - 簽章變更連帶修改：`internal/engine/bench_test.go`、`cmd/ramplio/dashcontrol_observe_test.go`。
+  - 同源守門連帶調整：`internal/dashboard/generate_test.go`。
+  - 新測試檔：`cmd/ramplio/dashcontrol_history_test.go`、`cmd/ramplio/dashcontrol_host_test.go`、`internal/dashboard/dashboard_ui_test.go`。
 
 **超出一天時的拆法：** 目標 6 拆成 G1b。目標 1–5、7 是安全和壞掉的流程，必須一起上。
 
@@ -135,7 +141,19 @@ agy pane 會保留，實作期間可以繼續問它。
 - 2026-11-30 與 agy 三輪論證後定案：G1＝安全底座＋修壞掉流程＋自動留存比較；curl 單一輸入框延到 G2（需先有安全底座才能讓 GUI 收憑證）。
 - 2026-11-30 非 loopback 且無 token 時拒絕啟動（fail-closed，與 --allow-write 一致）。
 - 2026-11-30 自動歷史只做 URL 快速測試與 discover，key 沿用 CLI，guided／scenario 不做（無穩定 key）。
+- 2026-11-30（實作）**遮罩由 controller 先做**，不搬 `maskURLForDisplay`。它跟 `maskQuery`、`sensitiveQueryKeyParts`、`maskedValue` 綁在 `cmd/ramplio/preflight.go`，搬套件要動計畫外的檔案，而 `internal/dashboard` 本來就只負責傳輸（td-2）。所以 `ActiveGuidedProfile()` 改回傳 URL 已遮罩的副本，實際壓測仍用 `c.lastProfile` 的原網址。`server.go` 不必為遮罩改動。
+- 2026-11-30（實作）**沒有拆 G1b**：評估目標 6 在同一輪做得完，目標 1–7 一起交付。
+- 2026-11-30（實作）**既有測試加上同源 Origin，這不是放寬**：`server_test.go` 的 baseline 上傳／刪除、run、stop 和 `generate_test.go` 的 `postGenerate`，原本用不帶 Origin、也沒設 token 的 POST／DELETE 模擬正常操作。新規則下這正是要擋的請求（403），所以改走 `postSameOrigin`，模擬瀏覽器從儀表板頁面本身送出的請求，被測的 handler 行為沒變。「不帶 Origin 也沒 token → 403」另有負向測試釘住；有 token 只帶 Bearer、不帶 Origin 的情況（`TestServer_Token_*`）維持原樣。
+- 2026-11-30（實作）**`saveAndCompare` 抽到 autohistory.go**：GUI 要的是「存＋找上一筆＋比較」的結果，不要終端文字。抽出後 `recordAndDiff` 只負責 render，CLI 輸出不變；`autohistory_test` 仍全綠。這樣避免在 dashcontrol 複製同一段 List／Save／PreviousSameTarget／Compare 邏輯。
+- 2026-11-30（實作）**用 `CompareSnap.AutoPrevious` 區分比較對象**：前端靠它把標題換成「跟上一次比（同一個目標、同樣設定）」，並把「基準：」換成「上一次：」。手動上傳 baseline 時為 false，標題維持原樣。
+- 2026-11-30（實作）**controller 預設不留存**：`recordDir` 空字串＝不存，只有 `runDashboard` 會設成 `dashRecordDir(noHistory)`（與 CLI 同一個 `historyDir()`）。這樣既有的 controller 測試不會把紀錄寫進 repo 目錄。
+- 2026-11-30（實作）**discover 也套用「上傳 baseline 優先」**：以前 discover 完全不跟上傳的 baseline 比較。現在照目標 6 的規則先比上傳的；如果上傳的是 run 型 baseline（沒有 discover 區段），比較失敗只在 stderr 警告、不掛卡片，留存照常。
+- 2026-11-30（實作）**`CheckBind` 放在 dashboard 套件**：`runDashboard` 在任何副作用（綁 port、開瀏覽器）之前先檢查；`Server.Start` 也會再檢查一次（縱深防禦）。`localhost` 照名稱視為 loopback；其他主機名稱無法確定解析結果，一律當作對外。
+- 2026-11-30（實作）`runDashboard` 參數改用 `dashboardOptions` 結構：原本已有 10 個位置參數，再加 host、noHistory 就太容易傳錯。
+- 2026-11-30（實作，計畫外觀察，未處理）：`/api/report` 與 `/api/status` 原本就不檢查 token。設了 token 時，同網段的人仍讀得到最近一次的結果和報告。另外沒有檢查 `Host` header，DNS rebinding 可以繞過同源守門，因為那時連線的 host 等於 Origin。這兩點都不在本卡目標內，交給第 4 段審查裁決要不要另開卡。
 
 ## History
 
-- 2026-11-30 開卡，規格經使用者確認。
+- 2026-11-30 開卡，規格經使用者確認。（f746b93）
+- 2026-11-30 第 2 段：先寫驗收 1–8 的測試，再加最小簽章 stub 讓測試編譯，跑完成檢查得到 RED。dashboard 套件有 9 個頂層、12 個子測試失敗，例如跨站 POST 拿到 202、預設沒綁 127.0.0.1、前端標記不存在。cmd 套件有 9 個失敗，例如紀錄 0 筆、Compare 為 nil、guided 網址含 SECRET、缺 `--dashboard-host`。`TestDashboardHost_RefusesNonLoopbackWithoutToken` 在 stub 下會真的啟動並阻塞，RED 時用 `-skip` 排除（第一次沒排除，可能開了一個隨機 port 的瀏覽器分頁）。實作後完成檢查轉綠。（fa6d660）
+- 2026-11-30 第 3 段：`go test -race ./...` 全部 ok；`go build ./...`、`go vet ./...` 通過；`gofmt -l .` 無輸出；內嵌 script 用 `node --check` 檢查語法正確。golangci-lint 本機沒裝，待 CI 確認。
