@@ -691,13 +691,14 @@ func runURL(url, method string, vus int, duration string, headers []string, body
 
 	col := metrics.NewCollector(vus)
 	eng := engine.NewRamp(engine.RampConfig{
-		Stages: []scenarios.Stage{{Duration: dur, Target: vus}},
+		Stages: vuStages(vus, dur),
 		// The step name ends up in saved reports, so it never carries URL credentials.
 		Steps:    []engine.RampStep{{Name: req.Method + " " + maskURLForDisplay(req.URL), Request: req}},
 		Executor: protocols.NewHTTPExecutor(httpCfg),
 	}, col)
 
-	fmt.Printf("Running %d VUs for %s → %s %s\n\n", vus, duration, req.Method, maskURLForDisplay(url))
+	fmt.Printf("Running %d VUs for %s → %s %s\n", vus, duration, req.Method, maskURLForDisplay(url))
+	fmt.Printf("%s\n\n", vuProfileLine(vus, dur))
 	sum, interrupted := watchRamp(eng, col, noTUI)
 	return sum, interrupted, nil
 }
