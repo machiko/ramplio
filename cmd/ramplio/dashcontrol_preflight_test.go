@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -35,7 +36,7 @@ func TestPreflight_PassReportsStatusAndTiming(t *testing.T) {
 	rt := newRecordingTarget(t)
 	c := newPreflightController()
 
-	rep, err := c.Preflight(dashboard.PreflightRequest{URL: rt.srv.URL + "/health", Method: "GET"})
+	rep, err := c.Preflight(context.Background(), dashboard.PreflightRequest{URL: rt.srv.URL + "/health", Method: "GET"})
 
 	require.NoError(t, err)
 	assert.Equal(t, dashboard.PreflightPass, rep.Outcome)
@@ -55,7 +56,7 @@ func TestPreflight_ServerErrorIsStillPass(t *testing.T) {
 	t.Cleanup(srv.Close)
 	c := newPreflightController()
 
-	rep, err := c.Preflight(dashboard.PreflightRequest{URL: srv.URL})
+	rep, err := c.Preflight(context.Background(), dashboard.PreflightRequest{URL: srv.URL})
 
 	require.NoError(t, err)
 	assert.Equal(t, dashboard.PreflightPass, rep.Outcome)
@@ -67,7 +68,7 @@ func TestPreflight_ServerErrorIsStillPass(t *testing.T) {
 func TestPreflight_UnreachableExplainsCause(t *testing.T) {
 	c := newPreflightController()
 
-	rep, err := c.Preflight(dashboard.PreflightRequest{URL: closedURL(t), Method: "GET"})
+	rep, err := c.Preflight(context.Background(), dashboard.PreflightRequest{URL: closedURL(t), Method: "GET"})
 
 	require.NoError(t, err, "連不上是預檢結果,不是執行錯誤")
 	assert.Equal(t, dashboard.PreflightUnreachable, rep.Outcome)
@@ -83,7 +84,7 @@ func TestPreflight_TimeoutIsNoResponse(t *testing.T) {
 	shortPreflightTimeout(t, 300*time.Millisecond)
 	c := newPreflightController()
 
-	rep, err := c.Preflight(dashboard.PreflightRequest{URL: silentServerURL(t), Method: "GET"})
+	rep, err := c.Preflight(context.Background(), dashboard.PreflightRequest{URL: silentServerURL(t), Method: "GET"})
 
 	require.NoError(t, err)
 	assert.Equal(t, dashboard.PreflightNoResponse, rep.Outcome)
@@ -105,7 +106,7 @@ func TestPreflight_WriteGuardBlocksWithoutConfirm(t *testing.T) {
 			req.URL = rt.srv.URL
 			c := newPreflightController()
 
-			_, err := c.Preflight(req)
+			_, err := c.Preflight(context.Background(), req)
 
 			require.Error(t, err)
 			assert.True(t, errors.Is(err, dashboard.ErrInvalidRequest), "要對應 400")
@@ -119,7 +120,7 @@ func TestPreflight_WriteWithConfirmSendsOneFullRequest(t *testing.T) {
 	rt := newRecordingTarget(t)
 	c := newPreflightController()
 
-	rep, err := c.Preflight(dashboard.PreflightRequest{
+	rep, err := c.Preflight(context.Background(), dashboard.PreflightRequest{
 		URL:        rt.srv.URL + "/orders",
 		Method:     "POST",
 		Headers:    map[string]string{"Authorization": "Bearer t0k", "Content-Type": "application/json"},
@@ -150,7 +151,7 @@ func TestPreflight_ValidationRejectsBadInput(t *testing.T) {
 	for name, req := range cases {
 		t.Run(name, func(t *testing.T) {
 			c := newPreflightController()
-			_, err := c.Preflight(req)
+			_, err := c.Preflight(context.Background(), req)
 			require.Error(t, err)
 			assert.True(t, errors.Is(err, dashboard.ErrInvalidRequest))
 		})
@@ -168,7 +169,7 @@ func TestPreflight_ReportDoesNotLeakSecrets(t *testing.T) {
 	for name, target := range targets {
 		t.Run(name, func(t *testing.T) {
 			c := newPreflightController()
-			rep, err := c.Preflight(dashboard.PreflightRequest{
+			rep, err := c.Preflight(context.Background(), dashboard.PreflightRequest{
 				URL:        target,
 				Method:     "POST",
 				Headers:    map[string]string{"Authorization": "Bearer SECRET"},
@@ -197,7 +198,7 @@ func TestPreflight_DoesNotTouchRunState(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := c.Preflight(dashboard.PreflightRequest{URL: rt.srv.URL})
+			_, err := c.Preflight(context.Background(), dashboard.PreflightRequest{URL: rt.srv.URL})
 			assert.NoError(t, err)
 			_ = c.State()
 			_ = c.Result()
@@ -208,4 +209,19 @@ func TestPreflight_DoesNotTouchRunState(t *testing.T) {
 	assert.Equal(t, dashboard.StateIdle, c.State())
 	assert.Nil(t, c.Result())
 	assert.EqualValues(t, 4, rt.count.Load())
+}
+
+// 審查 M3:瀏覽器斷線(ctx 取消)時預檢提前結束,不等滿 8 秒上限。
+func TestPreflight_CanceledContextEndsEarly(t *testing.T) {
+	c := newPreflightController()
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(200*time.Millisecond, cancel)
+
+	start := time.Now()
+	_, err := c.Preflight(ctx, dashboard.PreflightRequest{URL: silentServerURL(t), Method: "GET"})
+	elapsed := time.Since(start)
+
+	require.Error(t, err, "被取消的預檢不能回報成結果")
+	assert.False(t, errors.Is(err, dashboard.ErrInvalidRequest), "取消不是輸入錯誤")
+	assert.Less(t, elapsed, 2*time.Second, "應跟著 ctx 取消提前結束(上限是 %s)", preflightTimeout)
 }

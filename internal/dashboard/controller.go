@@ -5,6 +5,7 @@
 package dashboard
 
 import (
+	"context"
 	"errors"
 	"io"
 
@@ -223,8 +224,9 @@ type Controller interface {
 	// ErrInvalidRequest 的錯誤(訊息是給使用者看的中文,不含 header 值)。
 	ParseTarget(input string) (TargetPreview, error)
 	// Preflight 對目標送 1 個真實請求並回傳結構化結果;不動執行狀態,壓測
-	// 進行中也能呼叫。輸入錯誤或寫入守門回包住 ErrInvalidRequest 的錯誤。
-	Preflight(req PreflightRequest) (PreflightReport, error)
+	// 進行中也能呼叫。ctx 取消(瀏覽器斷線)時提前結束;逾時上限由實作從 ctx
+	// 衍生。輸入錯誤或寫入守門回包住 ErrInvalidRequest 的錯誤。
+	Preflight(ctx context.Context, req PreflightRequest) (PreflightReport, error)
 	// DiscoverProgress returns accumulated probe results, the final result (non-nil when done),
 	// the currently running probe (non-nil while a probe is in progress), the planned probe
 	// sequence, and whether the controller is currently in discover mode.

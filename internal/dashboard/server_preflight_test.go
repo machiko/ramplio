@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/machiko/ramplio/v3/internal/dashboard"
 	"github.com/stretchr/testify/assert"
@@ -117,4 +119,65 @@ func TestPreflight_API_AllowedWhileRunning(t *testing.T) {
 	srv, _ := newTestServer(t, ctrl)
 	resp, _ := postJSON(t, srv, "/api/preflight", `{"url":"http://t/"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+// 審查 M3:同時最多 4 個預檢;第 5 個立即回 429(中文訊息),不呼叫 controller。
+func TestPreflight_API_ConcurrencyLimitReturns429(t *testing.T) {
+	const limit = 4
+	ctrl := &mockController{
+		preflightStarted: make(chan struct{}, limit+1),
+		preflightBlock:   make(chan struct{}),
+	}
+	srv, _ := newTestServer(t, ctrl)
+	// 保險:沒有上限時第 5 個也會卡在 controller,限時放行讓測試以失敗收場而不是卡住
+	release := sync.OnceFunc(func() { close(ctrl.preflightBlock) })
+	time.AfterFunc(3*time.Second, release)
+	t.Cleanup(release)
+
+	var wg sync.WaitGroup
+	statuses := make(chan int, limit)
+	for range limit {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := postSameOrigin(srv, "/api/preflight", "application/json", strings.NewReader(`{"url":"http://t/"}`))
+			if err != nil {
+				statuses <- -1
+				return
+			}
+			_ = resp.Body.Close()
+			statuses <- resp.StatusCode
+		}()
+	}
+	for range limit {
+		select {
+		case <-ctrl.preflightStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("前 4 個預檢沒有全部開始")
+		}
+	}
+
+	resp, body := postJSON(t, srv, "/api/preflight", `{"url":"http://t/"}`)
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+	assert.Contains(t, body, "預檢")
+
+	release()
+	wg.Wait()
+	close(statuses)
+	for code := range statuses {
+		assert.Equal(t, http.StatusOK, code)
+	}
+	ctrl.preflightMu.Lock()
+	defer ctrl.preflightMu.Unlock()
+	assert.Len(t, ctrl.preflightCalled, limit, "第 5 個不得送到 controller")
+}
+
+// 審查 M3:名額用完後會歸還,依序的預檢不受影響。
+func TestPreflight_API_SlotsReleasedAfterCompletion(t *testing.T) {
+	ctrl := &mockController{preflightErr: fmt.Errorf("%w: bad", dashboard.ErrInvalidRequest)}
+	srv, _ := newTestServer(t, ctrl)
+	for i := 0; i < 6; i++ {
+		resp, _ := postJSON(t, srv, "/api/preflight", `{"url":"http://t/"}`)
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, "第 %d 個:錯誤路徑也要歸還名額", i+1)
+	}
 }

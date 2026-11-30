@@ -240,7 +240,7 @@ func TestPreflightUI_PanelOnThreePages(t *testing.T) {
 func TestPreflightUI_AutoOnlyForSafeMethods(t *testing.T) {
 	html := servedHTML(t)
 	body := jsFunction(t, html, "parseHomeInput")
-	assert.Contains(t, body, "if (!homeNeedsConfirm.value) runPreflight('home')")
+	assert.Contains(t, body, "if (!homeNeedsConfirm.value && !hasMethodQueryParam(target.url)) runPreflight('home')")
 }
 
 // 驗收 7:寫入型沒勾確認時預檢按鈕 disabled。
@@ -307,4 +307,33 @@ func TestRerunUI_RestoresParamsAndResetsWriteConfirm(t *testing.T) {
 	} {
 		assert.Contains(t, body, marker)
 	}
+}
+
+// 審查 M1:網址 query 帶 _method/method(不分大小寫)時,伺服器可能當寫入處理,不自動預檢。
+func TestPreflightUI_NoAutoPreflightWithMethodQuery(t *testing.T) {
+	html := servedHTML(t)
+	assert.Contains(t, jsFunction(t, html, "parseHomeInput"),
+		"if (!homeNeedsConfirm.value && !hasMethodQueryParam(target.url)) runPreflight('home')")
+	body := jsFunction(t, html, "hasMethodQueryParam")
+	assert.Contains(t, body, "new URL(")
+	assert.Contains(t, body, ".toLowerCase()")
+	assert.Contains(t, body, "'_method'")
+	assert.Contains(t, body, "'method'")
+}
+
+// 審查 L1:帶入首頁結果前先 resetPreflight(遞增 seq),目標表單上的舊預檢回來時才不會蓋掉。
+func TestPreflightUI_LaunchResetsBeforeCarry(t *testing.T) {
+	body := jsFunction(t, servedHTML(t), "launchFromHome")
+	reset := strings.Index(body, "resetPreflight(dest)")
+	carry := strings.Index(body, "Object.assign(pf[dest]")
+	require.GreaterOrEqual(t, reset, 0, "要先 resetPreflight(dest)")
+	require.GreaterOrEqual(t, carry, 0)
+	assert.Less(t, reset, carry, "reset 要在帶入之前")
+}
+
+// 審查 L2:預檢進行中開跑按鈕 disabled,不能繞過「仍要開跑」。
+func TestPreflightUI_RunDisabledWhilePreflightLoading(t *testing.T) {
+	html := servedHTML(t)
+	assert.Contains(t, html, `:disabled="submitting || pf.url.loading || (quickNeedsConfirm && !form.allowWrite)"`)
+	assert.Contains(t, html, `:disabled="submitting || pf.discover.loading || !discoverForm.url || (discoverNeedsConfirm && !discoverForm.allowWrite)"`)
 }

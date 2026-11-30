@@ -17,7 +17,8 @@ import (
 
 // Preflight 驗證輸入、套用寫入守門後送出 1 個請求(header 與 body 照實帶上)。
 // 不讀寫 controller 的執行狀態,壓測進行中也能呼叫;httpCfg 建構後不再變動。
-func (c *dashController) Preflight(req dashboard.PreflightRequest) (dashboard.PreflightReport, error) {
+// ctx 通常是 HTTP 請求的 context:瀏覽器斷線就提前結束;逾時上限從它衍生。
+func (c *dashController) Preflight(ctx context.Context, req dashboard.PreflightRequest) (dashboard.PreflightReport, error) {
 	target := strings.TrimSpace(req.URL)
 	if target == "" {
 		return dashboard.PreflightReport{}, invalidf("請填入目標網址")
@@ -39,8 +40,8 @@ func (c *dashController) Preflight(req dashboard.PreflightRequest) (dashboard.Pr
 		Headers: curlparse.MergeHeaders(nil, req.Headers),
 		Body:    bodyBytes(req.Body),
 	}
-	// 背景 context 不會被中斷,measurePreflight 只會因中斷回錯;上限由 preflightTimeout 控制。
-	rep, err := measurePreflight(context.Background(), c.httpCfg, probe, preflightTimeout)
+	// measurePreflight 從 ctx 衍生 preflightTimeout 上限;ctx 被取消時回錯,不回報成結果。
+	rep, err := measurePreflight(ctx, c.httpCfg, probe, preflightTimeout)
 	if err != nil {
 		return dashboard.PreflightReport{}, fmt.Errorf("預檢沒有完成:%w", err)
 	}

@@ -310,11 +310,16 @@ target is reachable but did not answer in time (you can still run), or red with
 the reason and a suggestion when it cannot be reached (DNS, connection refused,
 TLS). After a red result the run button asks for a second click
 (仍要開跑, "run anyway"). A safe request (GET/HEAD/OPTIONS without a
-method-override header) is preflighted automatically right after parsing; a
+method-override header) is preflighted automatically right after parsing, so
+pasting a GET URL sends one preflight request right away. A URL whose query
+string has a `_method` or `method` parameter (any letter case) is not sent
+automatically; press the button yourself. A
 write-type request is never sent automatically and the button stays disabled
 until the confirmation box is ticked. `/api/preflight` applies the same write
 guard (400 without `"allow_write": true`), and its response contains only the
-masked URL and timings — no header values or body.
+masked URL and timings — no header values or body. At most 4 preflights run at
+once (the next one gets 429), and a preflight stops when the browser
+disconnects.
 
 **Adjust and run again.** Quick-test, discovery and scenario result pages have
 調整參數再跑 (adjust and run again), which reopens the setup page with the last

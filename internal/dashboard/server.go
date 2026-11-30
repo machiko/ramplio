@@ -83,7 +83,12 @@ type Server struct {
 	upgrader websocket.Upgrader
 	addr     string
 	ctx      context.Context
+	// preflightSlots 限制同時進行的預檢數量(每個都會對目標送真實請求並佔住連線)。
+	preflightSlots chan struct{}
 }
+
+// maxConcurrentPreflights 是同時進行的預檢上限;滿了立即回 429,不排隊。
+const maxConcurrentPreflights = 4
 
 // New creates a dashboard Server backed by the given Controller.
 // host defaults to DefaultHost (loopback only) when empty.
@@ -93,10 +98,11 @@ func New(ctrl Controller, host string, port int, token string) *Server {
 		host = DefaultHost
 	}
 	s := &Server{
-		ctrl:  ctrl,
-		host:  host,
-		port:  port,
-		token: token,
+		ctrl:           ctrl,
+		host:           host,
+		port:           port,
+		token:          token,
+		preflightSlots: make(chan struct{}, maxConcurrentPreflights),
 	}
 	s.upgrader = websocket.Upgrader{CheckOrigin: s.sameOrigin}
 	return s
@@ -279,7 +285,8 @@ func (s *Server) handleParseTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePreflight 對目標送 1 個真實請求並回傳結構化結果。連不上也回 200
-// (預檢本身成功執行);輸入錯誤或寫入守門 → 400。不寫任何 log。
+// (預檢本身成功執行);輸入錯誤或寫入守門 → 400;同時進行的預檢已達上限 → 429。
+// 預檢跟著 r.Context() 走:瀏覽器斷線就提前結束。不寫任何 log。
 func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -289,7 +296,15 @@ func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	report, err := s.ctrl.Preflight(req)
+	select {
+	case s.preflightSlots <- struct{}{}:
+		defer func() { <-s.preflightSlots }()
+	default:
+		http.Error(w, fmt.Sprintf("同時進行的預檢已達上限(%d 個),請等前面的預檢結束再試", maxConcurrentPreflights),
+			http.StatusTooManyRequests)
+		return
+	}
+	report, err := s.ctrl.Preflight(r.Context(), req)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, ErrInvalidRequest) {

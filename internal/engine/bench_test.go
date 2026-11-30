@@ -148,7 +148,7 @@ func (c *benchController) StartDiscover(_ dashboard.DiscoverRequest) error { ret
 func (c *benchController) ParseTarget(_ string) (dashboard.TargetPreview, error) {
 	return dashboard.TargetPreview{}, nil
 }
-func (c *benchController) Preflight(_ dashboard.PreflightRequest) (dashboard.PreflightReport, error) {
+func (c *benchController) Preflight(_ context.Context, _ dashboard.PreflightRequest) (dashboard.PreflightReport, error) {
 	return dashboard.PreflightReport{}, nil
 }
 func (c *benchController) DiscoverProgress() ([]dashboard.DiscoverProbeSnap, *dashboard.DiscoverResultSnap, *dashboard.DiscoverCurrentSnap, []int, bool) {

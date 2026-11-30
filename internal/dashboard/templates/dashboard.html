@@ -2040,7 +2040,7 @@
                        style="display:none" @change="handleBaselineFileChange" />
               </template>
             </div>
-            <button type="submit" class="btn-run" :disabled="submitting || (quickNeedsConfirm && !form.allowWrite)">
+            <button type="submit" class="btn-run" :disabled="submitting || pf.url.loading || (quickNeedsConfirm && !form.allowWrite)">
               {{ submitting ? 'Starting…' : (pf.url.forceRun ? '⚠  預檢連不上，仍要開跑' : '▶  Run Test') }}
             </button>
           </form>
@@ -2247,7 +2247,7 @@
               <div class="field-hint">停在此速率為止</div>
             </div>
           </div>
-          <button class="btn-run" :disabled="submitting || !discoverForm.url || (discoverNeedsConfirm && !discoverForm.allowWrite)" @click="startDiscover">
+          <button class="btn-run" :disabled="submitting || pf.discover.loading || !discoverForm.url || (discoverNeedsConfirm && !discoverForm.allowWrite)" @click="startDiscover">
             {{ submitting ? 'Starting…' : (pf.discover.forceRun ? '⚠  預檢連不上，仍要開跑' : '⚡  開始探測') }}
           </button>
           <div v-if="formError" class="error-msg">{{ formError }}</div>
@@ -3392,6 +3392,17 @@ createApp({
       return Object.keys(headers || {}).some(k => overrides.includes(k.toLowerCase()));
     }
 
+    // 網址 query 有 _method 或 method 參數(key 不分大小寫)時,有些框架會當成方法覆寫;
+    // 這種目標不自動預檢。解析失敗時保守視為有。
+    function hasMethodQueryParam(rawURL) {
+      try {
+        const keys = [...new URL(rawURL).searchParams.keys()].map(k => k.toLowerCase());
+        return keys.some(k => k === '_method' || k === 'method');
+      } catch (_) {
+        return true;
+      }
+    }
+
     // 「Name: value」逐行轉成物件;格式錯時回 error(訊息不帶 header 值)
     function parseHeaderText(text) {
       const headers = {};
@@ -3457,9 +3468,10 @@ createApp({
         });
         // 原始 curl 可能含憑證,解析成功後不留在畫面上(審查 L2);失敗時保留讓使用者修改
         homeInput.value = '';
-        // 等目標 watcher 重設完預檢狀態,再對安全方法自動預檢一次(寫入型要勾選後手動按)
+        // 等目標 watcher 重設完預檢狀態,再對安全方法自動預檢一次(寫入型要勾選後手動按;
+        // query 帶 _method/method 時伺服器可能當寫入處理,也不自動送,改成手動按)
         await nextTick();
-        if (!homeNeedsConfirm.value) runPreflight('home');
+        if (!homeNeedsConfirm.value && !hasMethodQueryParam(target.url)) runPreflight('home');
       } catch (err) {
         parseError.value = err.message || 'Connection error';
       } finally {
@@ -3481,10 +3493,11 @@ createApp({
       // 改網址/方法會觸發 watcher 把確認重設為 false;等 watcher 跑完再帶入首頁的確認
       await nextTick();
       dst.allowWrite = target.allowWrite;
-      // 同一個目標,首頁的預檢結果一併帶過去(連不上時開跑頁照樣要二次確認)
-      Object.assign(pf[mode === 'discover' ? 'discover' : 'url'], {
-        report: pf.home.report, error: pf.home.error, loading: false, forceRun: false,
-      });
+      // 同一個目標,首頁的預檢結果一併帶過去(連不上時開跑頁照樣要二次確認)。
+      // 先 reset 遞增 seq:目標表單上還在跑的舊預檢回來時就會被丟掉,不會蓋掉帶入的結果
+      const dest = mode === 'discover' ? 'discover' : 'url';
+      resetPreflight(dest);
+      Object.assign(pf[dest], { report: pf.home.report, error: pf.home.error });
     }
 
     function clearCarried(f) {
