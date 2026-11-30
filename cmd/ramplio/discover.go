@@ -268,8 +268,9 @@ func printCurlWarnings(w io.Writer, warnings []string) {
 	}
 }
 
-// runDiscover prints the target, enforces the write-safety gate, runs the
-// probes and prints the capacity report. A blocked write returns
+// runDiscover prints the target, enforces the write-safety gate, preflights
+// once (an unreachable target aborts here), runs the probes and prints the
+// capacity report. A blocked write returns
 // errWriteNotAllowed after exactly one preflight request.
 func runDiscover(ctx context.Context, w, errW io.Writer, opts discoverOptions) error {
 	req := opts.Request
@@ -290,6 +291,13 @@ func runDiscover(ctx context.Context, w, errW io.Writer, opts discoverOptions) e
 	if (!isSafeMethod(req.Method) || opts.Uncertain) && !opts.AllowWrite {
 		return blockWrite(ctx, w, opts)
 	}
+
+	// One probe first: an unreachable target (typo'd port, service down) would
+	// otherwise be reported as "struggles under very low load".
+	if _, err := preflightOnce(ctx, w, protocols.DefaultHTTPConfig(), req, false); err != nil {
+		return err
+	}
+	fmt.Fprintln(w)
 
 	probeCount := len(discover.ProbeSequence(opts.MaxRPS))
 	estMinutes := float64(int(opts.ProbeDuration.Seconds())*probeCount) / 60.0
@@ -357,7 +365,7 @@ func blockWrite(ctx context.Context, w io.Writer, opts discoverOptions) error {
 	if opts.Uncertain {
 		fmt.Fprintln(w, "  ⚠ 這段 curl 有無法完整解讀的部分（見上方警告），送出的請求可能與原指令不同、甚至會改動資料，預設不做壓測。")
 	}
-	res, err := preflightOnce(ctx, w, protocols.DefaultHTTPConfig(), opts.Request)
+	res, err := preflightOnce(ctx, w, protocols.DefaultHTTPConfig(), opts.Request, false)
 	if err != nil {
 		return err
 	}

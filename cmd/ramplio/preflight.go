@@ -15,8 +15,9 @@ import (
 )
 
 // preflightTimeout caps the single probe request so a hung target can't stall
-// startup for long.
-const preflightTimeout = 8 * time.Second
+// startup for long. A variable only so tests can shorten it: tests overwrite
+// it, so tests in this package must not run in parallel (no t.Parallel).
+var preflightTimeout = 8 * time.Second
 
 // preflightTarget decides what single request to probe before a full run.
 // Returns ok=false when there's nothing safe to probe (e.g. the target URL is
@@ -56,14 +57,17 @@ func methodOrGet(m string) string {
 //
 // req is sent as-is (headers and body included) so a write-type probe gets the
 // same auth / content-type as the real traffic instead of a misleading 401/415.
+//
+// Only `run` has --no-preflight, so only runPreflight offers it as a way out.
 func runPreflight(ctx context.Context, w io.Writer, cfg protocols.HTTPConfig, req protocols.Request) error {
-	_, err := preflightOnce(ctx, w, cfg, req)
+	_, err := preflightOnce(ctx, w, cfg, req, true)
 	return err
 }
 
 // preflightOnce is runPreflight that also returns the raw result, so a caller
-// can tell whether the request actually reached the target.
-func preflightOnce(ctx context.Context, w io.Writer, cfg protocols.HTTPConfig, req protocols.Request) (protocols.Result, error) {
+// can tell whether the request actually reached the target. offerSkip adds the
+// --no-preflight hint; pass true only from commands that have that flag.
+func preflightOnce(ctx context.Context, w io.Writer, cfg protocols.HTTPConfig, req protocols.Request, offerSkip bool) (protocols.Result, error) {
 	cfg.RequestTimeout = preflightTimeout
 	exec := protocols.NewHTTPExecutor(cfg)
 	defer exec.CloseIdleConnections()
@@ -73,9 +77,20 @@ func preflightOnce(ctx context.Context, w io.Writer, cfg protocols.HTTPConfig, r
 
 	probeURL := maskURLForDisplay(req.URL) // display only; req is sent unmodified
 	res, trace := exec.ExecuteTraced(pctx, req)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		// Interrupted (Ctrl-C) while probing: the result says nothing about
+		// the target, so stop instead of reporting it and carrying on.
+		return res, fmt.Errorf("預檢被中斷：%w", ctxErr)
+	}
 	kind := metrics.ClassifyError(res.Error, res.StatusCode)
 
 	if !reporter.IsReachabilityFailure(kind) {
+		if res.StatusCode == 0 {
+			// Reachable but silent (timeout / reset): not a pass, and the
+			// breakdown would be all "—", so say plainly what happened.
+			printPreflightNoResponse(w, probeURL, kind)
+			return res, nil
+		}
 		// Reachable: surface where the single probe's time went, so the user can
 		// see what the tool measures (DNS / 連線 / TLS / 首位元組) before the run.
 		printPreflightBreakdown(w, probeURL, res, trace)
@@ -90,19 +105,27 @@ func preflightOnce(ctx context.Context, w io.Writer, cfg protocols.HTTPConfig, r
 	fmt.Fprintf(w, "  目標：%s\n", probeURL)
 	fmt.Fprintf(w, "  %s\n", cause)
 	fmt.Fprintf(w, "  → 建議：%s\n", action)
-	fmt.Fprintln(w, "  （確定要照跑可加 --no-preflight 略過這項檢查）")
+	if offerSkip {
+		fmt.Fprintln(w, "  （確定要照跑可加 --no-preflight 略過這項檢查）")
+	}
 	return res, fmt.Errorf("預檢失敗：目標無法連線（%s）", kind)
+}
+
+// printPreflightNoResponse reports a probe that reached the target but got no
+// HTTP response. The run still goes ahead: a slow service is worth measuring.
+func printPreflightNoResponse(w io.Writer, probeURL string, kind metrics.ErrorKind) {
+	if kind == metrics.ErrKindTimeout {
+		fmt.Fprintf(w, "\n⚠ 預檢逾時：%s 內沒有回應（目標：%s），照樣開始測試\n", preflightTimeout, probeURL)
+		return
+	}
+	fmt.Fprintf(w, "\n⚠ 預檢沒有收到回應（%s，目標：%s），照樣開始測試\n", kind, probeURL)
 }
 
 // printPreflightBreakdown shows the single probe's latency split into connection
 // phases — pure measurement transparency, computed from one diagnostic request
 // (never the load hot path).
 func printPreflightBreakdown(w io.Writer, probeURL string, res protocols.Result, tr protocols.Trace) {
-	status := "無回應"
-	if res.StatusCode > 0 {
-		status = fmt.Sprintf("HTTP %d", res.StatusCode)
-	}
-	fmt.Fprintf(w, "\n✓ 預檢通過：%s（%s，總共 %s）\n", probeURL, status, fmtMs(tr.Total))
+	fmt.Fprintf(w, "\n✓ 預檢通過：%s（HTTP %d，總共 %s）\n", probeURL, res.StatusCode, fmtMs(tr.Total))
 	if tr.Reused {
 		fmt.Fprintln(w, "  連線分解：沿用既有連線（免去 DNS／連線／TLS）")
 		fmt.Fprintf(w, "    首位元組（TTFB）：%s\n", fmtMs(tr.TTFB))
