@@ -263,6 +263,7 @@ v3.2.0  WebSocket 測快測準 ── ws_mode: persistent 持久連線、修正 
 v3.3.0  串流時代的體感量測 ── SSE 串流 TTFT 量測、ttft_p95_ms 門檻
 v3.3.1  Dashboard 串流體感 ── 結果頁串流回應卡片、rate 模式使用者實感延遲
 v3.4.0  場景產生精靈       ── init 精靈支援變動參數、Dashboard 情境產生精靈
+v3.5.0  上手就會用         ── 單一入口 ramplio <網址|curl>、自動留存比對、run 即時畫面、探測結果存成情境檔
 ```
 
 ---

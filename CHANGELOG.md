@@ -7,6 +7,10 @@ Ramplio 的所有重要變更都記錄於此。
 
 ## [Unreleased]
 
+---
+
+## [v3.5.0] — 上手就會用 (2026-11-30)
+
 ### 新增
 - **`discover --save-scenario <檔名>`**: 探測完成後一步存成可直接 `ramplio run --scenario` 重跑的情境檔——30s 內爬升到這次的安全上限(`target_rps`)再維持 2m,門檻 p99 不超過 `--tolerance`、錯誤率不超過 1%(與探測判定安全的標準一致),退步就 exit 1。敏感 header 與網址參數改寫成 `{{env "RAMPLIO_H_…"}}`／`{{env "RAMPLIO_Q_…"}}`,存檔後只列出要 export 的變數名稱、不印值;body 照原文存並提醒。安全上限為 0、探測被中斷、寫入型方法沒加 `--allow-write`、目標檔已存在、網址含 `user:pass@` 時不寫檔並 exit 1。沒加此旗標的成功探測結尾會提示可以存成情境檔。`init` 選 Session Cookie 時不再叫人執行不存在的 `generate_sessions.sh`,改說明 sessions.csv 的格式。
 - **`run --url`／`run --rps` 即時畫面**: 在終端跑時顯示跟 `run --scenario` 一樣的即時 TUI(VU、RPS、p99、錯誤率、經過時間),不再只有一行「Running …」看起來像卡住。輸出不是終端(CI、管線、重新導向)或加 `--no-tui` 時不開畫面,stdout 與先前完全一致(不加進度行)。
