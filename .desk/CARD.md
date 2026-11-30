@@ -3,7 +3,7 @@
 - 分支：`feat/dashboard-g2b`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/dashboard-g2b`）
 - 基準：`main` @ 2000c79（G1、G2a 已合併，尚未發版）
 - 規模：一般（含資安面：預檢會對目標送出 1 個真實請求，要遵守寫入守門）
-- 狀態：第 2、3 段完成（2026-11-30），等第 4 段獨立審查；golangci-lint 待 CI 確認
+- 狀態：第 4 段審查通過（無 CRITICAL／HIGH）；第 5 段第 1 輪修完 M1、M3、L1、L2（2026-11-30），等複審；golangci-lint 待 CI 確認
 
 ## 規格
 
@@ -90,6 +90,11 @@ G2a 讓首頁能貼網址或 curl 開跑，但還差兩件事：
 - 2026-11-30（第 2 段實作）預檢面板做成一個 Vue 元件 `preflight-panel`，三處共用；每處一份狀態（`pf.home／url／discover`），目標的網址、方法、header、body 一改就清掉舊結果；用 `seq` 丟掉過期回應。首頁按「快速測試／探測」時把首頁的預檢結果一起帶到設定頁，所以首頁連不上時，二次確認發生在設定頁的開跑按鈕（首頁兩顆按鈕只是換頁，不是開跑）。
 - 2026-11-30（第 2 段實作）「重新整理後按鈕改成回首頁」的做法：沒有上一輪參數時不顯示「調整參數再跑」，只留「回首頁」並顯示提示；guided 結果頁不顯示提示（非目標，guided 有自己的「建議重試」）。精靈產生後直接跑（`generateAndRun`）也算情境模式，「調整參數再跑」回精靈頁（表單本來就保留著）。
 
+- 2026-11-30（第 5 段第 1 輪，使用者裁決修 M1、M3、L1、L2）`Controller.Preflight` 改成 `Preflight(ctx, req)`：handler 傳 `r.Context()`，`measurePreflight` 從它衍生 8s 上限，瀏覽器斷線就提前結束。介面改簽章，照 G2a 前例同步改 `server_test.go` 的 mock（多了鎖與可卡住的 channel，供並行測試）與 `internal/engine/bench_test.go` 的替身，兩者都在實作計畫內。被取消的預檢回非輸入錯誤，handler 對應 500（瀏覽器已斷線，實際收不到）。
+- 2026-11-30（第 5 段第 1 輪）同時預檢上限 4 個的 semaphore 放在 `dashboard.Server`（`preflightSlots`，傳輸層的限流），不放 controller：不必新增錯誤型別，也不用改 `dashcontrol.go`。滿了立即回 429 與中文訊息，不排隊；名額在 JSON 解析成功後才取，壞請求不佔名額。
+- 2026-11-30（第 5 段第 1 輪）M1：`hasMethodQueryParam` 用 `new URL()` 讀 query key（不分大小寫比對 `_method`、`method`），網址解析失敗時保守視為有、不自動送。只擋自動預檢；手動按預檢與寫入守門規則不變（G2a 的守門不看 query，非目標）。
+- 2026-11-30（第 5 段第 1 輪）依審查建議不處理：M2（前端只有字串測試；真正的行為證據是瀏覽器實測）；L3（`canPreflight` 已靠 `state.loading` 擋住重複送出）；L4（伺服器端預檢每次新建連線，`Reused` 分支實際不會出現，先保留，與 CLI 的輸出結構一致）。
+
 ## History
 
 - 2026-11-30 第 1 段：讀 `preflight.go` 與 `dashboard.html` 結果頁後寫成規格，等使用者確認。
@@ -97,3 +102,5 @@ G2a 讓首頁能貼網址或 curl 開跑，但還差兩件事：
 - 2026-11-30 第 2 段 RED：先加型別、介面方法與 stub（controller 回 `not implemented`、server 沒路由），再寫 `dashcontrol_preflight_test.go`（9 條）、`server_preflight_test.go`（8 條）、`dashboard_ui_test.go`（7 條），並把 `/api/preflight` 加進 `server_test.go` 的跨站守門清單。完成檢查 24 條全紅，原因都符合預期：controller 9 條 `not implemented`；server 8 條因為沒有路由被 `/` 接走回 200 HTML（跨站守門那條也因此不是 403）；UI 7 條是找不到 `runPreflight`／`canPreflight`／`guardUnreachable`／`rerunWithParams` 或標記字串。
 - 2026-11-30 第 2 段 GREEN：實作 `dashcontrol_preflight.go`、`handlePreflight`、前端面板與再跑。完成檢查 `go test ./internal/dashboard/... ./cmd/ramplio/... -run 'Preflight|Rerun'` 全綠，commit `01592bb`（含 CHANGELOG、getting-started）。
 - 2026-11-30 第 3 段：`go test -race ./...` 全部 ok；`go build ./...`、`go vet ./...` 通過；`gofmt -l .` 無輸出；內嵌 script 用 `node --check` 檢查語法通過；本機沒有 golangci-lint，待 CI 確認。瀏覽器實測（headless chromium＋本機 dashboard／目標，隨機 port、PATH 放假的 open）14 項全過：GET 解析後自動預檢通過、面板網址遮罩；寫入型 curl 不自動預檢、勾選前 disabled、勾選後可預檢、面板不含 SECRET／PWD123；連不上紅色面板，設定頁第一次按開跑只變成「仍要開跑」；快速測試跑完「調整參數再跑」帶回網址／3s／2 VU；POST 跑完再跑時方法仍是 POST、寫入勾選被清空；重新整理後顯示提示、沒有再跑按鈕；探測設定頁帶入首頁的預檢結果。探測與情境的「調整參數再跑」只有 UI 字串測試，沒在瀏覽器跑完整一輪（探測一輪要數分鐘）。
+- 2026-11-30 第 5 段第 1 輪 RED：先把 `Preflight` 改成 `Preflight(ctx, req)`（ctx 暫不使用），同步改 mock 與 bench 替身讓測試能編譯；再加 7 條測試。其中 6 條紅，原因都符合預期：`TestPreflight_CanceledContextEndsEarly` 等滿 8s 才回、沒有錯誤；`TestPreflight_API_ConcurrencyLimitReturns429` 第 5 個拿到 200、controller 被呼叫 5 次（測試裡 3s 後自動放行，以失敗收場而不是卡住）；UI 的 M1 兩條找不到 `hasMethodQueryParam`；L1 找不到 `resetPreflight(dest)`；L2 開跑按鈕的 disabled 條件沒有 `pf.*.loading`。`TestPreflight_API_SlotsReleasedAfterCompletion` 是回歸防護，一開始就綠。
+- 2026-12-01 第 5 段第 1 輪 GREEN：完成檢查 `go test ./internal/dashboard/... ./cmd/ramplio/... -run 'Preflight|Rerun'` 全綠；`go test -race ./...` 全部 ok（0 FAIL）；`go build ./...`、`go vet ./...` 通過；`gofmt -l .` 無輸出；內嵌 script `node --check` 通過；golangci-lint 待 CI 確認。這一輪沒有做瀏覽器實測（限制不開瀏覽器），前端修正的證據只有 UI 字串測試。修正 commit `39f28d8`。
