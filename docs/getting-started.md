@@ -247,7 +247,9 @@ the server's disk, so this also works against a remote dashboard.
 | `--timeout` | `30s` | Per-request timeout; overrides scenario default |
 | `--dns-cache` | `false` | Cache DNS lookups to reduce latency noise |
 | `--dashboard` | `false` | Open live web dashboard |
+| `--dashboard-host` | `127.0.0.1` | Dashboard bind address; anything other than loopback requires `--dashboard-token` |
 | `--dashboard-port` | `9999` | Dashboard HTTP port |
+| `--dashboard-token` | — | Bearer token for the dashboard; required when binding a non-loopback address |
 | `--prometheus` | — | Expose Prometheus metrics — e.g. `:9100` |
 | `--rps` | — | Target requests per second — rate mode (mutually exclusive with `--vus`) |
 | `--save-baseline` | — | Save this run's result as a baseline snapshot for `ramplio compare` |
@@ -272,8 +274,16 @@ Pass `--dashboard` to open a browser-based real-time dashboard:
 
 ```bash
 ramplio run --scenario smoke.yaml --dashboard
-# Dashboard → http://localhost:9999
+# Dashboard → http://127.0.0.1:9999/
 ```
+
+The dashboard binds to `127.0.0.1` by default, so only this machine can reach
+it. To open it to other machines use `--dashboard-host 0.0.0.0` together with
+`--dashboard-token` (it refuses to start without a token); the printed URL then
+carries `?token=`, which the page stores for the tab and removes from the
+address bar. Without a token, state-changing API calls are only accepted from
+the dashboard page itself (same-origin); scripts should set a token and send
+`Authorization: Bearer <token>`.
 
 The dashboard shows RPS, latency percentiles (p50/p90/p99), error rate, and
 active VU count as time-series charts. No extra software required — it is served

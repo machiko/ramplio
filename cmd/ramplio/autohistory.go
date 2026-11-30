@@ -70,12 +70,22 @@ func discoverTargetKey(req protocols.Request, tolerance time.Duration, maxRPS in
 // the same target. It never returns an error: saving and comparing are a
 // convenience and must not change the run's result or exit code.
 func recordAndDiff(outW, errW io.Writer, dir string, rec history.Record) {
+	if prev, c, ok := saveAndCompare(outW, errW, dir, rec); ok {
+		renderAutoDiff(outW, prev.Record.CreatedAt, c)
+	}
+}
+
+// saveAndCompare saves rec and compares it with the previous record of the
+// same target. ok is false when there is nothing to compare; every problem is
+// only warned about on errW. Shared by the CLI (recordAndDiff) and the
+// dashboard, so both keep and compare records the same way.
+func saveAndCompare(outW, errW io.Writer, dir string, rec history.Record) (history.Entry, baseline.Comparison, bool) {
 	entries, listErrs, dirErr := history.List(dir)
 	if dirErr != nil {
 		// The directory itself is unusable (a file, no permission): saving
 		// would fail for the same reason, so warn once and stop here.
 		fmt.Fprintf(errW, "warning: 無法存執行紀錄（不影響本次結果）: %v\n", dirErr)
-		return
+		return history.Entry{}, baseline.Comparison{}, false
 	}
 	for _, err := range listErrs {
 		fmt.Fprintf(errW, "warning: 略過無法讀取的執行紀錄: %v\n", err)
@@ -88,19 +98,19 @@ func recordAndDiff(outW, errW io.Writer, dir string, rec history.Record) {
 		printSaved(outW, errW, dir, res)
 	}
 
-	prev, ok := history.PreviousSameTarget(entries, rec.TargetKey, res.Path)
-	if !ok {
+	prev, found := history.PreviousSameTarget(entries, rec.TargetKey, res.Path)
+	if !found {
 		if saveErr == nil {
 			fmt.Fprintln(outW, "已存為這個目標的第一筆紀錄，下次用同樣設定跑同一個目標會自動比較。")
 		}
-		return
+		return history.Entry{}, baseline.Comparison{}, false
 	}
 	c, err := baseline.Compare(prev.Record.Baseline, rec.Baseline, baseline.DefaultTolerance())
 	if err != nil {
 		fmt.Fprintf(errW, "warning: 無法跟上一次比較: %v\n", err)
-		return
+		return history.Entry{}, baseline.Comparison{}, false
 	}
-	renderAutoDiff(outW, prev.Record.CreatedAt, c)
+	return prev, c, true
 }
 
 func printSaved(outW, errW io.Writer, dir string, res history.SaveResult) {

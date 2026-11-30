@@ -96,6 +96,8 @@ type DiscoverResultSnap struct {
 	SafeLimit     int  `json:"safe_limit"`
 	BreakingPoint int  `json:"breaking_point"`
 	Exhausted     bool `json:"exhausted"`
+	// Compare 是與上傳基準或同目標上一筆紀錄的比較(兩者都沒有時缺席)。
+	Compare *CompareSnap `json:"compare,omitempty"`
 }
 
 // DiscoverCurrentSnap describes the probe currently in progress.

@@ -164,7 +164,7 @@ func TestDashControllerObserve_StoppedRunSkipsObservation(t *testing.T) {
 // DSN 錯誤必須在 dashboard 啟動前攔截(fail fast),
 // 不能等使用者跑完一輪壓測才發現觀測沒接上。
 func TestRunDashboard_InvalidObserveDSNFailsFast(t *testing.T) {
-	err := runDashboard("", "", 1, 0, "", "", 0, "", protocols.DefaultHTTPConfig(), "bogus://nope")
+	err := runDashboard(dashboardOptions{vus: 1, httpCfg: protocols.DefaultHTTPConfig(), observeDSN: "bogus://nope"})
 	if err == nil {
 		t.Fatal("無效 DSN 應立即回傳錯誤")
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -93,7 +94,7 @@ func newTestServer(t *testing.T, ctrl dashboard.Controller) (*dashboard.Server, 
 
 func newTestServerWithToken(t *testing.T, ctrl dashboard.Controller, token string) (*dashboard.Server, context.CancelFunc) {
 	t.Helper()
-	srv := dashboard.New(ctrl, 0, token)
+	srv := dashboard.New(ctrl, "", 0, token)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	require.NoError(t, srv.Start(ctx))
@@ -269,8 +270,8 @@ func TestServer_BaselineAPI_UploadReturnsInfo(t *testing.T) {
 	srv, _ := newTestServer(t, ctrl)
 
 	body := `{"schema_version":1,"scenario":"s","metrics":{"total":1}}`
-	resp, err := http.Post(
-		fmt.Sprintf("http://%s/api/baseline", srv.Addr()),
+	resp, err := postSameOrigin(srv,
+		"/api/baseline",
 		"application/json",
 		strings.NewReader(body),
 	)
@@ -291,8 +292,8 @@ func TestServer_BaselineAPI_RejectsInvalid(t *testing.T) {
 	ctrl := &mockController{loadBaselineErr: fmt.Errorf("解析 baseline 失敗")}
 	srv, _ := newTestServer(t, ctrl)
 
-	resp, err := http.Post(
-		fmt.Sprintf("http://%s/api/baseline", srv.Addr()),
+	resp, err := postSameOrigin(srv,
+		"/api/baseline",
 		"application/json",
 		strings.NewReader("{not json"),
 	)
@@ -310,6 +311,7 @@ func TestServer_BaselineAPI_DeleteClears(t *testing.T) {
 	req, err := http.NewRequest(http.MethodDelete,
 		fmt.Sprintf("http://%s/api/baseline", srv.Addr()), nil)
 	require.NoError(t, err)
+	req.Header.Set("Origin", "http://"+srv.Addr())
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -357,8 +359,8 @@ func TestServer_RunAPI_AcceptsValidRequest(t *testing.T) {
 	srv, _ := newTestServer(t, ctrl)
 
 	body := `{"url":"http://example.com","method":"GET","vus":10,"duration":"30s"}`
-	resp, err := http.Post(
-		fmt.Sprintf("http://%s/api/run", srv.Addr()),
+	resp, err := postSameOrigin(srv,
+		"/api/run",
 		"application/json",
 		strings.NewReader(body),
 	)
@@ -376,8 +378,8 @@ func TestServer_RunAPI_RejectsIfAlreadyRunning(t *testing.T) {
 	srv, _ := newTestServer(t, ctrl)
 
 	body := `{"url":"http://example.com","vus":5,"duration":"10s"}`
-	resp, err := http.Post(
-		fmt.Sprintf("http://%s/api/run", srv.Addr()),
+	resp, err := postSameOrigin(srv,
+		"/api/run",
 		"application/json",
 		strings.NewReader(body),
 	)
@@ -401,8 +403,8 @@ func TestServer_StopAPI_StopsTest(t *testing.T) {
 	ctrl := &mockController{state: dashboard.StateRunning}
 	srv, _ := newTestServer(t, ctrl)
 
-	resp, err := http.Post(
-		fmt.Sprintf("http://%s/api/stop", srv.Addr()),
+	resp, err := postSameOrigin(srv,
+		"/api/stop",
 		"application/json",
 		nil,
 	)
@@ -494,15 +496,37 @@ func TestServer_Token_AllowsWithBearerHeader(t *testing.T) {
 	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
 }
 
-func TestServer_Token_AllowsStatusWithoutCredential(t *testing.T) {
+// M1:設了 token 時,唯讀的 status／report 也帶著結果與目標資訊,同樣要 token。
+// (取代舊的 AllowsStatusWithoutCredential:那是本次刻意改掉的行為,見 CARD Decisions)
+func TestServer_Token_StatusRequiresToken(t *testing.T) {
 	ctrl := &mockController{state: dashboard.StateIdle}
 	srv, _ := newTestServerWithToken(t, ctrl, "secret123")
 
-	// GET /api/status is read-only — no token required
-	resp, err := http.Get(fmt.Sprintf("http://%s/api/status", srv.Addr()))
-	require.NoError(t, err)
-	defer resp.Body.Close()
+	resp := doRequest(t, srv, http.MethodGet, "/api/status", nil)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	resp = doRequest(t, srv, http.MethodGet, "/api/status", map[string]string{"Authorization": "Bearer secret123"})
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+func TestServer_Token_ReportRequiresToken(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateIdle}
+	srv, _ := newTestServerWithToken(t, ctrl, "secret123")
+
+	resp := doRequest(t, srv, http.MethodGet, "/api/report", nil)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	// 有 token 但還沒跑過 → 404(handler 本身的行為)
+	resp = doRequest(t, srv, http.MethodGet, "/api/report", map[string]string{"Authorization": "Bearer secret123"})
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+// 沒設 token(loopback):status／report 照舊不用 token。
+func TestServer_NoToken_StatusAndReportOpen(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateIdle}
+	srv, _ := newTestServer(t, ctrl)
+	assert.Equal(t, http.StatusOK, doRequest(t, srv, http.MethodGet, "/api/status", nil).StatusCode)
+	assert.Equal(t, http.StatusNotFound, doRequest(t, srv, http.MethodGet, "/api/report", nil).StatusCode)
 }
 
 func TestServer_Token_WSWithQueryParam(t *testing.T) {
@@ -571,4 +595,302 @@ func TestServer_WebSocket_OmitsTTFTWhenNil(t *testing.T) {
 	result := payload["result"].(map[string]any)
 	_, present := result["ttft"]
 	assert.False(t, present, "非串流場景 ttft 鍵應缺席")
+}
+
+// postSameOrigin 模擬瀏覽器從 dashboard 頁面本身發出的 POST:帶同源 Origin。
+// 沒設 token 時,同源守門要求 POST/DELETE 必須帶同源 Origin,
+// 所以既有的「正常流程」測試改走這個 helper(見 CARD Decisions)。
+func postSameOrigin(srv *dashboard.Server, path, contentType string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodPost, "http://"+srv.Addr()+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	req.Header.Set("Origin", "http://"+srv.Addr())
+	return http.DefaultClient.Do(req)
+}
+
+func doRequest(t *testing.T, srv *dashboard.Server, method, path string, headers map[string]string) *http.Response {
+	t.Helper()
+	var body io.Reader
+	if method == http.MethodPost {
+		body = strings.NewReader(`{"url":"http://example.com","vus":1,"duration":"5s"}`)
+	}
+	req, err := http.NewRequest(method, "http://"+srv.Addr()+path, body)
+	require.NoError(t, err)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+// 驗收 1:跨站 Origin 的 POST 一律 403,controller 不得被呼叫。
+func TestOrigin_CrossSitePostRejected(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateIdle}
+	srv, _ := newTestServer(t, ctrl)
+
+	resp := doRequest(t, srv, http.MethodPost, "/api/run", map[string]string{"Origin": "http://evil.example"})
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	assert.Empty(t, ctrl.startCalled, "跨站請求不得觸發壓測")
+}
+
+// 有 token 也一樣:跨站請求不因為帶了正確 token 就放行(token 可能被嵌在網頁裡)。
+func TestOrigin_CrossSitePostRejectedEvenWithToken(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateIdle}
+	srv, _ := newTestServerWithToken(t, ctrl, "secret123")
+
+	resp := doRequest(t, srv, http.MethodPost, "/api/run", map[string]string{
+		"Origin": "http://evil.example", "Authorization": "Bearer secret123",
+	})
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	assert.Empty(t, ctrl.startCalled)
+}
+
+// Sec-Fetch-Site 是瀏覽器自己填的,網頁改不了:cross-site/same-site 都擋。
+func TestOrigin_SecFetchSiteRejected(t *testing.T) {
+	for _, site := range []string{"cross-site", "same-site"} {
+		t.Run(site, func(t *testing.T) {
+			ctrl := &mockController{state: dashboard.StateIdle}
+			srv, _ := newTestServer(t, ctrl)
+			resp := doRequest(t, srv, http.MethodPost, "/api/run", map[string]string{
+				"Origin": "http://" + srv.Addr(), "Sec-Fetch-Site": site,
+			})
+			assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+			assert.Empty(t, ctrl.startCalled)
+		})
+	}
+}
+
+// 同源(Sec-Fetch-Site: same-origin 或 none)→ 正常。
+func TestOrigin_SameOriginPostAllowed(t *testing.T) {
+	for _, site := range []string{"same-origin", "none", ""} {
+		t.Run("site="+site, func(t *testing.T) {
+			ctrl := &mockController{state: dashboard.StateIdle}
+			srv, _ := newTestServer(t, ctrl)
+			headers := map[string]string{"Origin": "http://" + srv.Addr()}
+			if site != "" {
+				headers["Sec-Fetch-Site"] = site
+			}
+			resp := doRequest(t, srv, http.MethodPost, "/api/run", headers)
+			assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+			assert.Len(t, ctrl.startCalled, 1)
+		})
+	}
+}
+
+// 沒設 token:POST 沒帶 Origin(例如 <form> 以外的非瀏覽器來源也算)→ 403。
+func TestOrigin_NoTokenPostWithoutOriginRejected(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateIdle}
+	srv, _ := newTestServer(t, ctrl)
+
+	resp := doRequest(t, srv, http.MethodPost, "/api/run", nil)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	assert.Empty(t, ctrl.startCalled)
+}
+
+// 有 token:腳本或 curl 只帶 Bearer、不帶 Origin → 照常可用(token 本身就是授權)。
+func TestOrigin_TokenPostWithoutOriginAllowed(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateIdle}
+	srv, _ := newTestServerWithToken(t, ctrl, "secret123")
+
+	resp := doRequest(t, srv, http.MethodPost, "/api/run", map[string]string{"Authorization": "Bearer secret123"})
+	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+}
+
+// 守門套在所有會改狀態的 /api/*:逐一確認跨站 POST/DELETE 都被擋。
+func TestOrigin_AllStateChangingRoutesGuarded(t *testing.T) {
+	routes := []struct{ method, path string }{
+		{http.MethodPost, "/api/run"},
+		{http.MethodPost, "/api/stop"},
+		{http.MethodPost, "/api/scenario"},
+		{http.MethodPost, "/api/generate"},
+		{http.MethodPost, "/api/import-har"},
+		{http.MethodPost, "/api/discover"},
+		{http.MethodPost, "/api/baseline"},
+		{http.MethodDelete, "/api/baseline"},
+	}
+	for _, r := range routes {
+		t.Run(r.method+" "+r.path, func(t *testing.T) {
+			ctrl := &mockController{state: dashboard.StateIdle}
+			srv, _ := newTestServer(t, ctrl)
+			resp := doRequest(t, srv, r.method, r.path, map[string]string{"Origin": "http://evil.example"})
+			assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+			assert.False(t, ctrl.stopCalled)
+			assert.False(t, ctrl.clearBaselineCalled)
+			assert.Nil(t, ctrl.loadBaselineRaw)
+		})
+	}
+}
+
+// Origin: null(sandbox iframe、file://)也算跨站。
+func TestOrigin_NullOriginRejected(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateIdle}
+	srv, _ := newTestServer(t, ctrl)
+
+	resp := doRequest(t, srv, http.MethodPost, "/api/run", map[string]string{"Origin": "null"})
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+}
+
+// 驗收 1:跨站 Origin 的 WebSocket 握手 → 403;同源 → 連得上。
+func TestOrigin_WebSocketCrossSiteRejected(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateIdle}
+	srv, _ := newTestServer(t, ctrl)
+
+	wsURL := url.URL{Scheme: "ws", Host: srv.Addr(), Path: "/ws"}
+	h := http.Header{}
+	h.Set("Origin", "http://evil.example")
+	_, resp, err := websocket.DefaultDialer.Dial(wsURL.String(), h)
+	require.Error(t, err, "跨站 WS 應被拒絕")
+	require.NotNil(t, resp)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+	ok := http.Header{}
+	ok.Set("Origin", "http://"+srv.Addr())
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL.String(), ok)
+	require.NoError(t, err, "同源 WS 應連得上")
+	_ = conn.Close()
+}
+
+// 驗收 1:預設只綁 127.0.0.1。
+func TestDashboardHost_DefaultsToLoopback(t *testing.T) {
+	srv := dashboard.New(&mockController{}, "", 0, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	require.NoError(t, srv.Start(ctx))
+	assert.True(t, strings.HasPrefix(srv.Addr(), "127.0.0.1:"), "預設應只綁 loopback,得到 %s", srv.Addr())
+}
+
+// 驗收 2:非 loopback 又沒 token → 伺服器本身也拒絕啟動(縱深防禦,不只靠 CLI 檢查)。
+func TestDashboardHost_NonLoopbackWithoutTokenRefused(t *testing.T) {
+	srv := dashboard.New(&mockController{}, "0.0.0.0", 0, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	err := srv.Start(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--dashboard-token")
+}
+
+func TestLoopback_CheckBind(t *testing.T) {
+	cases := []struct {
+		host, token string
+		wantErr     bool
+	}{
+		{"", "", false},
+		{"127.0.0.1", "", false},
+		{"localhost", "", false},
+		{"::1", "", false},
+		{"127.0.0.5", "", false},
+		{"0.0.0.0", "", true},
+		{"::", "", true},
+		{"192.168.1.10", "", true},
+		{"example.com", "", true},
+		{"0.0.0.0", "tok", false},
+		{"192.168.1.10", "tok", false},
+	}
+	for _, c := range cases {
+		t.Run(c.host+"/"+c.token, func(t *testing.T) {
+			err := dashboard.CheckBind(c.host, c.token)
+			if c.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "--dashboard-token")
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+// hostRequest 送出 Host header 被改寫的請求,模擬 DNS rebinding:
+// 攻擊者網域解析到 127.0.0.1,瀏覽器送的 Host 與 Origin 都是攻擊者網域。
+func hostRequest(t *testing.T, srv *dashboard.Server, method, path, host string, headers map[string]string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(method, "http://"+srv.Addr()+path, nil)
+	require.NoError(t, err)
+	req.Host = host
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+func portOf(t *testing.T, srv *dashboard.Server) string {
+	t.Helper()
+	_, port, err := net.SplitHostPort(srv.Addr())
+	require.NoError(t, err)
+	return port
+}
+
+// H1:loopback 綁定時,Host 不是本機名稱 → 所有路由 403(含 GET 與 /ws)。
+func TestOrigin_DNSRebindingHostRejected(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateRunning}
+	srv, _ := newTestServer(t, ctrl)
+	evilHost := "evil.example:" + portOf(t, srv)
+	sameOriginEvil := map[string]string{"Origin": "http://" + evilHost, "Sec-Fetch-Site": "same-origin"}
+
+	cases := []struct{ method, path string }{
+		{http.MethodPost, "/api/stop"},
+		{http.MethodPost, "/api/run"},
+		{http.MethodGet, "/api/status"},
+		{http.MethodGet, "/api/report"},
+		{http.MethodGet, "/"},
+	}
+	for _, c := range cases {
+		t.Run(c.method+" "+c.path, func(t *testing.T) {
+			resp := hostRequest(t, srv, c.method, c.path, evilHost, sameOriginEvil)
+			assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+		})
+	}
+	assert.False(t, ctrl.stopCalled, "rebinding 請求不得停掉測試")
+	assert.Empty(t, ctrl.startCalled)
+
+	t.Run("ws", func(t *testing.T) {
+		h := http.Header{}
+		h.Set("Host", evilHost)
+		h.Set("Origin", "http://"+evilHost)
+		wsURL := url.URL{Scheme: "ws", Host: srv.Addr(), Path: "/ws"}
+		_, resp, err := websocket.DefaultDialer.Dial(wsURL.String(), h)
+		require.Error(t, err)
+		require.NotNil(t, resp)
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	})
+}
+
+// H1 正向:本機名稱(含大小寫、尾端點、IPv6 括號、沒帶 port)都正常。
+func TestOrigin_LoopbackHostsAllowed(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateIdle}
+	srv, _ := newTestServer(t, ctrl)
+	port := portOf(t, srv)
+	for _, host := range []string{
+		"127.0.0.1:" + port, "localhost:" + port, "[::1]:" + port,
+		"LocalHost:" + port, "localhost.:" + port, "localhost", "127.0.0.2:" + port,
+	} {
+		t.Run(host, func(t *testing.T) {
+			assert.Equal(t, http.StatusOK, hostRequest(t, srv, http.MethodGet, "/", host, nil).StatusCode)
+			assert.Equal(t, http.StatusOK, hostRequest(t, srv, http.MethodGet, "/api/status", host, nil).StatusCode)
+			resp := hostRequest(t, srv, http.MethodPost, "/api/stop", host, map[string]string{"Origin": "http://" + host})
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+		})
+	}
+}
+
+// H1:看起來像本機、其實不是的 Host 也要擋。
+func TestOrigin_LookalikeHostsRejected(t *testing.T) {
+	ctrl := &mockController{state: dashboard.StateIdle}
+	srv, _ := newTestServer(t, ctrl)
+	port := portOf(t, srv)
+	for _, host := range []string{
+		"localhost.evil.example:" + port, "127.0.0.1.nip.io:" + port, "0.0.0.0:" + port, "192.168.1.10:" + port,
+	} {
+		t.Run("host="+host, func(t *testing.T) {
+			assert.Equal(t, http.StatusForbidden, hostRequest(t, srv, http.MethodGet, "/api/status", host, nil).StatusCode)
+		})
+	}
 }
