@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -30,6 +31,17 @@ func newRootCmd() *cobra.Command {
 		// SuggestionsFor (used by the smart entry) does not apply cobra's
 		// default distance by itself, so set the same value explicitly.
 		SuggestionsMinimumDistance: 2,
+		// main prints a returned error exactly once (see execute).
+		SilenceErrors: true,
+		// Flag-parsing and argument errors happen before this hook, so they
+		// still get the usage text. From here on an error is about the run, and
+		// a full page of usage would bury the message. A missing required flag
+		// is checked after this hook, so keep usage for that case too.
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+			if cmd.ValidateRequiredFlags() == nil {
+				cmd.SilenceUsage = true
+			}
+		},
 		// With no argument, show a friendly front door instead of dumping the
 		// full command help. --help and --version are handled by cobra before
 		// RunE and are unaffected.
@@ -40,11 +52,7 @@ func newRootCmd() *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			if err := runSmartEntry(ctx, cmd, args, defaultSmartEntryEnv(cmd)); err != nil {
-				cmd.SilenceUsage = true // the message already explains what to do
-				return err
-			}
-			return nil
+			return runSmartEntry(ctx, cmd, args, defaultSmartEntryEnv(cmd))
 		},
 	}
 	root.AddCommand(
@@ -64,8 +72,14 @@ func newRootCmd() *cobra.Command {
 }
 
 func main() {
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	os.Exit(execute(rootCmd, os.Stderr))
+}
+
+// execute runs root, prints a returned error to errW and returns the exit code.
+func execute(root *cobra.Command, errW io.Writer) int {
+	if err := root.Execute(); err != nil {
+		fmt.Fprintln(errW, err)
+		return 1
 	}
+	return 0
 }
