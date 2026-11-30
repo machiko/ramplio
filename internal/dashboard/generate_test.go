@@ -16,8 +16,8 @@ import (
 
 func postGenerate(t *testing.T, srv *dashboard.Server, body string) *http.Response {
 	t.Helper()
-	resp, err := http.Post(
-		fmt.Sprintf("http://%s/api/generate", srv.Addr()),
+	resp, err := postSameOrigin(srv,
+		"/api/generate",
 		"application/json",
 		strings.NewReader(body),
 	)

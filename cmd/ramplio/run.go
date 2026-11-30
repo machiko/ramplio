@@ -6,7 +6,9 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -44,6 +46,7 @@ func newRunCmd() *cobra.Command {
 		reportFile     string
 		sinkDSNs       []string
 		dashboardOn    bool
+		dashboardHost  string
 		dashboardPort  int
 		dashboardToken string
 		dnsCache       bool
@@ -108,7 +111,11 @@ func newRunCmd() *cobra.Command {
 
 			// Dashboard mode: browser handles test setup and control.
 			if dashboardOn {
-				return runDashboard(url, method, vus, rps, duration, scenarioFile, dashboardPort, dashboardToken, httpCfg, observeDSN)
+				return runDashboard(dashboardOptions{
+					url: url, method: method, vus: vus, rps: rps, duration: duration,
+					scenarioFile: scenarioFile, host: dashboardHost, port: dashboardPort, token: dashboardToken,
+					httpCfg: httpCfg, observeDSN: observeDSN, noHistory: noHistory,
+				})
 			}
 
 			// CLI mode: --url or --scenario required.
@@ -311,6 +318,7 @@ func newRunCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&outputFile, "output", "o", "", "Save JSON results to file")
 	cmd.Flags().StringVarP(&reportFile, "report", "r", "", "Save HTML report to file (e.g. report.html)")
 	cmd.Flags().BoolVar(&dashboardOn, "dashboard", false, "Open live web dashboard (PM control panel)")
+	cmd.Flags().StringVar(&dashboardHost, "dashboard-host", dashboard.DefaultHost, "Dashboard 綁定的位址；預設只有本機連得到，改成其他位址（如 0.0.0.0）必須同時加 --dashboard-token")
 	cmd.Flags().IntVar(&dashboardPort, "dashboard-port", 9999, "Dashboard port")
 	cmd.Flags().StringVar(&dashboardToken, "dashboard-token", "", "Bearer token to protect dashboard control endpoints (optional)")
 	cmd.Flags().BoolVar(&dnsCache, "dns-cache", false, "Cache DNS lookups to reduce latency measurement noise")
@@ -334,22 +342,73 @@ func newRunCmd() *cobra.Command {
 	return cmd
 }
 
+// dashboardOptions 是 runDashboard 的輸入:CLI 旗標原樣帶進來。
+type dashboardOptions struct {
+	url, method  string
+	vus, rps     int
+	duration     string
+	scenarioFile string
+	host         string
+	port         int
+	token        string
+	httpCfg      protocols.HTTPConfig
+	observeDSN   string
+	noHistory    bool
+}
+
+// dashRecordDir 決定 GUI 跑完要不要自動留存:--no-history 時回空字串(不存也不比),
+// 否則與 CLI 同一個 historyDir(),讓 CLI 與 GUI 的紀錄互通。
+func dashRecordDir(noHistory bool) string {
+	if noHistory {
+		return ""
+	}
+	return historyDir()
+}
+
+// dashboardBrowserURL 是印出與自動開啟的網址:綁在未指定位址(0.0.0.0/::)時
+// 改用 loopback,本機一定連得到;有 token 時帶 ?token=,前端讀進後會從網址列抹掉。
+func dashboardBrowserURL(addr, token string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		host, port = addr, ""
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+		if ip.To4() == nil {
+			host = "::1"
+		}
+	}
+	u := neturl.URL{Scheme: "http", Host: host, Path: "/"}
+	if port != "" {
+		u.Host = net.JoinHostPort(host, port)
+	}
+	if token != "" {
+		u.RawQuery = neturl.Values{"token": {token}}.Encode()
+	}
+	return u.String()
+}
+
 // runDashboard starts the web control panel and blocks until Ctrl+C.
 // If scenarioFile is set, the scenario is loaded and displayed in the browser (user clicks Run).
 // If url is set (and no scenario), the test auto-starts immediately.
 // observeDSN 在啟動時 fail-fast 解析;rate/VU 的取捨延到每次 run 才知道
 // (由瀏覽器決定),VU 模式該次不觀測,不在此攔截。
-func runDashboard(url, method string, vus, rps int, duration, scenarioFile string, port int, token string, httpCfg protocols.HTTPConfig, observeDSN string) error {
+func runDashboard(o dashboardOptions) error {
+	// 非 loopback 又沒 token:在任何副作用(綁 port、開瀏覽器)之前拒絕。
+	if err := dashboard.CheckBind(o.host, o.token); err != nil {
+		return err
+	}
 	var observeSrc observe.TraceSource
-	if observeDSN != "" {
-		src, err := parseObserveDSN(observeDSN)
+	if o.observeDSN != "" {
+		src, err := parseObserveDSN(o.observeDSN)
 		if err != nil {
 			return err
 		}
 		observeSrc = src
 	}
-	ctrl := newDashController(httpCfg, observeSrc)
-	srv := dashboard.New(ctrl, port, token)
+	ctrl := newDashController(o.httpCfg, observeSrc)
+	ctrl.recordDir = dashRecordDir(o.noHistory)
+	srv := dashboard.New(ctrl, o.host, o.port, o.token)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -367,21 +426,18 @@ func runDashboard(url, method string, vus, rps int, duration, scenarioFile strin
 		return fmt.Errorf("dashboard: %w", err)
 	}
 
-	dashURL := "http://" + srv.Addr()
+	dashURL := dashboardBrowserURL(srv.Addr(), o.token)
 	fmt.Printf("Dashboard → %s\n", dashURL)
-	if token != "" {
-		fmt.Printf("Token     → %s\n", token)
-	}
 	fmt.Println("\nPress Ctrl+C to exit.")
 	openBrowser(dashURL)
 
 	switch {
-	case scenarioFile != "":
-		yamlBytes, err := os.ReadFile(scenarioFile)
+	case o.scenarioFile != "":
+		yamlBytes, err := os.ReadFile(o.scenarioFile)
 		if err != nil {
 			return fmt.Errorf("reading scenario: %w", err)
 		}
-		if err := ctrl.LoadScenario(yamlBytes, filepath.Dir(scenarioFile)); err != nil {
+		if err := ctrl.LoadScenario(yamlBytes, filepath.Dir(o.scenarioFile)); err != nil {
 			return err
 		}
 		meta := ctrl.ScenarioInfo()
@@ -389,21 +445,21 @@ func runDashboard(url, method string, vus, rps int, duration, scenarioFile strin
 			meta.Name, len(meta.StepNames), meta.StageCount, meta.MaxVUs)
 		fmt.Println("Open the dashboard and click Run to start.")
 
-	case url != "":
+	case o.url != "":
 		req := dashboard.RunRequest{
-			URL:      url,
-			Method:   method,
-			VUs:      vus,
-			RPS:      rps,
-			Duration: duration,
+			URL:      o.url,
+			Method:   o.method,
+			VUs:      o.vus,
+			RPS:      o.rps,
+			Duration: o.duration,
 		}
 		if err := ctrl.Start(req); err != nil {
 			return err
 		}
-		if rps > 0 {
-			fmt.Printf("\nTest auto-started: %d req/s for %s → %s\n", rps, duration, url)
+		if o.rps > 0 {
+			fmt.Printf("\nTest auto-started: %d req/s for %s → %s\n", o.rps, o.duration, o.url)
 		} else {
-			fmt.Printf("\nTest auto-started: %d VUs for %s → %s\n", vus, duration, url)
+			fmt.Printf("\nTest auto-started: %d VUs for %s → %s\n", o.vus, o.duration, o.url)
 		}
 	}
 

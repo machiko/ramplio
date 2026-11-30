@@ -13,6 +13,7 @@ import (
 	"github.com/machiko/ramplio/v3/internal/baseline"
 	"github.com/machiko/ramplio/v3/internal/dashboard"
 	"github.com/machiko/ramplio/v3/internal/engine"
+	"github.com/machiko/ramplio/v3/internal/history"
 	"github.com/machiko/ramplio/v3/internal/metrics"
 	"github.com/machiko/ramplio/v3/internal/observe"
 	"github.com/machiko/ramplio/v3/internal/protocols"
@@ -60,6 +61,12 @@ type dashController struct {
 	pendingBaseline *baseline.Baseline
 	runIdent        string
 
+	// recordDir 是自動留存的目錄(空字串 = 不留存,對應 --no-history 與測試預設);
+	// historyKey 是本次 run 的同目標 key,只有 URL 快速測試與 discover 才有
+	// (與 CLI 共用 runTargetKey/discoverTargetKey),guided/情境為空 = 不留存。
+	recordDir  string
+	historyKey string
+
 	discoverActive     bool
 	discoverProbes     []dashboard.DiscoverProbeSnap
 	discoverResult     *dashboard.DiscoverResultSnap
@@ -77,10 +84,18 @@ func newDashController(httpCfg protocols.HTTPConfig, observeSrc observe.TraceSou
 	}
 }
 
+// ActiveGuidedProfile 回傳進行中 guided 測試的 profile 副本,網址已遮罩:
+// 它會透過 /ws 廣播給每個連線的瀏覽器,不能帶出 ?token= 之類的憑證。
+// 實際壓測仍用 c.lastProfile 的原網址。
 func (c *dashController) ActiveGuidedProfile() *dashboard.GuidedProfile {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.lastProfile
+	if c.lastProfile == nil {
+		return nil
+	}
+	p := *c.lastProfile
+	p.URL = maskURLForDisplay(p.URL)
+	return &p
 }
 
 func (c *dashController) Snapshot() reporter.LiveSnapshot {
@@ -146,10 +161,13 @@ func (c *dashController) Start(req dashboard.RunRequest) error {
 	c.obsRampDur, c.obsHoldDur = 0, 0
 	// 場景識別與 CLI 規則對齊:URL 模式用 URL;scenario 分支下面覆蓋為場景名
 	c.runIdent = req.URL
+	// 自動歷史只給 URL 快速測試;scenario 分支下面清空
+	c.historyKey = dashRunTargetKey(req)
 
 	switch {
 	case c.scenarioMeta != nil:
 		c.runIdent = c.scenarioMeta.Name
+		c.historyKey = ""
 		stages := c.pendingStages
 		maxVUs := c.scenarioMeta.MaxVUs
 
@@ -276,6 +294,7 @@ func (c *dashController) startGuided(p *dashboard.GuidedProfile) error {
 	// 會對本輪誤觸發觀測且窗口與 guided 的 stage 配置毫無對應。
 	c.obsRampDur, c.obsHoldDur = 0, 0
 	c.runIdent = p.URL
+	c.historyKey = ""
 
 	col := metrics.NewCollector(plan.MaxVUs)
 	ramp := engine.NewRamp(engine.RampConfig{
@@ -298,6 +317,49 @@ func (c *dashController) startGuided(p *dashboard.GuidedProfile) error {
 
 	go c.runLoop(ctx, col, ramp, startedAt)
 	return nil
+}
+
+// dashRunTargetKey 是 GUI URL 快速測試的同目標 key,直接用 CLI 的 runTargetKey,
+// 讓 CLI 與 GUI 的紀錄互通。GUI 沒有 header/body;方法空白時與 CLI 預設一樣是 GET,
+// VU 數空白時與 Start 一樣視為 1。
+func dashRunTargetKey(req dashboard.RunRequest) string {
+	method := strings.ToUpper(req.Method)
+	if method == "" {
+		method = http.MethodGet
+	}
+	vus := req.VUs
+	if vus <= 0 {
+		vus = 1
+	}
+	return runTargetKey(runLoad{
+		Method: method, URL: req.URL, VUs: vus, RPS: req.RPS,
+		Duration: req.Duration, Headers: parseHeaders(nil),
+	})
+}
+
+// autoCompare 把 rec 存進 dir,並跟同目標的上一筆比較(與 CLI 同一套 saveAndCompare)。
+// 沒有上一筆或比較失敗時回 nil(失敗只警告):留存與比較是補充,不影響結果。
+func autoCompare(dir string, rec history.Record) *dashboard.CompareSnap {
+	rec.GitCommit = currentGitCommit()
+	prev, cmp, ok := saveAndCompare(os.Stdout, os.Stderr, dir, rec)
+	if !ok {
+		return nil
+	}
+	snap := dashboard.CompareSnapFrom(cmp, prev.Record.Baseline)
+	snap.AutoPrevious = true
+	return &snap
+}
+
+// compareWithUploaded 跟 GUI 上傳的基準比較;失敗只警告不掛卡片
+// (比較是結果的補充,不可污染主流程,比照 observe/sink 慣例)。
+func compareWithUploaded(before baseline.Baseline, after baseline.Baseline) *dashboard.CompareSnap {
+	cmp, err := baseline.Compare(before, after, baseline.DefaultTolerance())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: 基準比較失敗:%v,結果頁略過比較卡片\n", err)
+		return nil
+	}
+	snap := dashboard.CompareSnapFrom(cmp, before)
+	return &snap
 }
 
 func validateRunRequest(req dashboard.RunRequest) error {
@@ -346,6 +408,7 @@ func (c *dashController) runLoop(
 			var obsSnap *dashboard.ObserveSnap
 			c.mu.RLock()
 			obsSrc, obsRamp, obsHold := c.observeSrc, c.obsRampDur, c.obsHoldDur
+			recordDir, histKey, ident := c.recordDir, c.historyKey, c.runIdent
 			c.mu.RUnlock()
 			if obsSrc != nil && obsHold > 0 && ctx.Err() == nil {
 				if analysis, truncated, obsErr := fetchAndAnalyze(obsSrc, startedAt, obsRamp, obsHold); obsErr == nil {
@@ -354,6 +417,18 @@ func (c *dashController) runLoop(
 				} else {
 					fmt.Fprintf(os.Stderr, "warning: %v,結果頁略過觀測卡片\n", obsErr)
 				}
+			}
+
+			// 自動留存(檔案 I/O)同樣在鎖外做;中斷的 run 不完整,不存(與 CLI 相同)。
+			var autoCmp *dashboard.CompareSnap
+			if recordDir != "" && histKey != "" && ctx.Err() == nil {
+				rep := reporter.SummaryToReport(sum)
+				autoCmp = autoCompare(recordDir, history.Record{
+					Baseline:  baseline.FromSummary(sum, maskURLForDisplay(ident)),
+					Kind:      history.KindRun,
+					TargetKey: histKey,
+					Report:    &rep,
+				})
 			}
 
 			c.mu.Lock()
@@ -389,16 +464,11 @@ func (c *dashController) runLoop(
 			result.Observe = obsSnap
 			// 串流量測快照(非串流場景為 nil,卡片缺席)。
 			result.TTFT = dashboard.TTFTSnapFrom(sum)
-			// 與已上傳基準比較(純計算,鎖內安全)。失敗只警告不掛卡片——
-			// 比較是結果的補充,不可污染主流程(比照 observe/sink 慣例)。
+			// 有上傳基準時以它為準(純計算,鎖內安全);否則用自動跟上一次比的結果。
 			if c.pendingBaseline != nil {
-				after := baseline.FromSummary(sum, c.runIdent)
-				if cmp, cmpErr := baseline.Compare(*c.pendingBaseline, after, baseline.DefaultTolerance()); cmpErr == nil {
-					snap := dashboard.CompareSnapFrom(cmp, *c.pendingBaseline)
-					result.Compare = &snap
-				} else {
-					fmt.Fprintf(os.Stderr, "warning: 基準比較失敗:%v,結果頁略過比較卡片\n", cmpErr)
-				}
+				result.Compare = compareWithUploaded(*c.pendingBaseline, baseline.FromSummary(sum, c.runIdent))
+			} else {
+				result.Compare = autoCmp
 			}
 			c.result = result
 			c.lastSummary = sum

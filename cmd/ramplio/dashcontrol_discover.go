@@ -5,10 +5,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
+	"github.com/machiko/ramplio/v3/internal/baseline"
 	"github.com/machiko/ramplio/v3/internal/dashboard"
 	"github.com/machiko/ramplio/v3/internal/discover"
+	"github.com/machiko/ramplio/v3/internal/history"
+	"github.com/machiko/ramplio/v3/internal/protocols"
 )
 
 func (c *dashController) StartDiscover(req dashboard.DiscoverRequest) error {
@@ -45,6 +49,8 @@ func (c *dashController) StartDiscover(req dashboard.DiscoverRequest) error {
 	c.cancel = cancel
 	c.state = dashboard.StateRunning
 	c.result = nil
+	// 與 CLI discover 共用 key;GUI 的 discover 一律 GET、沒有 header/body。
+	c.historyKey = discoverTargetKey(protocols.Request{Method: http.MethodGet, URL: req.URL}, tol, maxRPS, pd)
 	c.discoverActive = true
 	c.discoverProbes = nil
 	c.discoverResult = nil
@@ -103,6 +109,7 @@ func (c *dashController) runDiscover(ctx context.Context, url string, tol time.D
 		BreakingPoint: result.BreakingPoint,
 		Exhausted:     result.Exhausted,
 	}
+	discResult.Compare = c.discoverCompare(ctx, url, result)
 	c.mu.Lock()
 	c.state = dashboard.StateDone
 	c.discoverResult = discResult
@@ -121,4 +128,30 @@ func (c *dashController) DiscoverProgress() ([]dashboard.DiscoverProbeSnap, *das
 		}
 	}
 	return c.discoverProbes, c.discoverResult, cur, c.discoverProbeSeq, c.discoverActive
+}
+
+// discoverCompare 留存這次探測並決定比較卡:有上傳基準時以它為準,
+// 否則跟同目標的上一筆比。中斷的探測不完整,不存也不比(與 CLI 相同)。
+func (c *dashController) discoverCompare(ctx context.Context, url string, result discover.DiscoverResult) *dashboard.CompareSnap {
+	if ctx.Err() != nil {
+		return nil
+	}
+	c.mu.RLock()
+	recordDir, histKey := c.recordDir, c.historyKey
+	var uploaded *baseline.Baseline
+	if c.pendingBaseline != nil {
+		b := *c.pendingBaseline
+		uploaded = &b
+	}
+	c.mu.RUnlock()
+
+	after := baseline.FromDiscover(result, maskURLForDisplay(url))
+	var autoCmp *dashboard.CompareSnap
+	if recordDir != "" && histKey != "" {
+		autoCmp = autoCompare(recordDir, history.Record{Baseline: after, Kind: history.KindDiscover, TargetKey: histKey})
+	}
+	if uploaded != nil {
+		return compareWithUploaded(*uploaded, after)
+	}
+	return autoCmp
 }

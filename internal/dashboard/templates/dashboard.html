@@ -812,6 +812,20 @@
       transition: opacity 0.15s;
     }
     .btn-again:hover { opacity: 0.88; }
+    .btn-report {
+      height: 36px;
+      padding: 0 18px;
+      margin-right: 12px;
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+      font-size: 13px;
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .btn-report:hover { border-color: var(--accent); }
+    .report-error { margin-right: 12px; font-size: 12px; color: var(--red); }
 
     /* ── Summary table ───────────────────────────────── */
     .summary-section {
@@ -2543,10 +2557,10 @@
 
     <!-- 容量回歸比較：文案與 CLI renderComparison 同源 -->
     <div v-if="finalResult?.compare" class="compare-section">
-      <div class="diag-section-title">容量回歸比較（本次 vs 基準）</div>
+      <div class="diag-section-title">{{ cmpTitle(finalResult.compare) }}</div>
       <div class="compare-card" :class="finalResult.compare.regressed ? 'regressed' : 'ok'">
         <div class="compare-baseline-id">
-          基準：{{ finalResult.compare.baseline_scenario || '(未命名)' }}
+          {{ finalResult.compare.auto_previous ? '上一次' : '基準' }}：{{ finalResult.compare.baseline_scenario || '(未命名)' }}
           <template v-if="finalResult.compare.baseline_git_commit"> · {{ finalResult.compare.baseline_git_commit }}</template>
           <template v-if="finalResult.compare.baseline_created_at"> · {{ finalResult.compare.baseline_created_at.slice(0, 10) }}</template>
         </div>
@@ -2844,6 +2858,8 @@
     </div>
 
     <div class="result-actions">
+      <span v-if="reportError" class="report-error">{{ reportError }}</span>
+      <button class="btn-report" @click="downloadReport">⬇&nbsp; 下載 HTML 報告</button>
       <button class="btn-again" @click="resetSetup">▶&nbsp; Run Again</button>
     </div>
   </div>
@@ -2980,6 +2996,30 @@
       </div>
     </div>
 
+    <!-- 容量比較（上傳的基準或自動跟上一次比）：文案與 run 結果頁、CLI 同源 -->
+    <div v-if="discoverResult?.compare" class="compare-section">
+      <div class="diag-section-title">{{ cmpTitle(discoverResult.compare) }}</div>
+      <div class="compare-card" :class="discoverResult.compare.regressed ? 'regressed' : 'ok'">
+        <div class="compare-baseline-id">
+          {{ discoverResult.compare.auto_previous ? '上一次' : '基準' }}：{{ discoverResult.compare.baseline_scenario || '(未命名)' }}
+          <template v-if="discoverResult.compare.baseline_git_commit"> · {{ discoverResult.compare.baseline_git_commit }}</template>
+          <template v-if="discoverResult.compare.baseline_created_at"> · {{ discoverResult.compare.baseline_created_at.slice(0, 10) }}</template>
+        </div>
+        <div v-for="d in discoverResult.compare.deltas" :key="d.name" class="compare-line" :class="d.verdict">
+          <span class="compare-mark">{{ d.verdict === 'regressed' ? '✗' : d.verdict === 'improved' ? '↑' : '✓' }}</span>
+          <span class="compare-label">{{ d.label }}</span>
+          <span class="compare-values">{{ d.before_text }} → {{ d.after_text }}（{{ (d.delta_pct >= 0 ? '+' : '') + d.delta_pct.toFixed(1) }}%，{{ cmpWord(d.verdict) }}）</span>
+        </div>
+        <div v-if="discoverResult.compare.warnings?.length" class="compare-warnings">
+          <div class="compare-warn-title">⚠ 注意</div>
+          <div v-for="(warning, i) in discoverResult.compare.warnings" :key="i" class="compare-warn-line">{{ warning }}</div>
+        </div>
+        <div class="compare-conclusion" :class="discoverResult.compare.regressed ? 'regressed' : 'ok'">
+          {{ cmpConclusion(discoverResult.compare) }}
+        </div>
+      </div>
+    </div>
+
     <!-- Probe breakdown table -->
     <div class="step-table-wrap">
       <div class="step-table-title">探測詳情</div>
@@ -3018,6 +3058,27 @@ const MAX_PTS = 120;
 
 createApp({
   setup() {
+    // ── Token:?token= 只在第一次開頁時讀,存進 sessionStorage(重新整理仍有效),
+    // 再從網址列抹掉,避免出現在瀏覽紀錄、截圖或分享出去的連結裡。
+    const TOKEN_KEY = 'ramplio-token';
+    const authToken = (() => {
+      const params = new URLSearchParams(location.search);
+      const fromURL = params.get('token');
+      if (fromURL) {
+        sessionStorage.setItem(TOKEN_KEY, fromURL);
+        params.delete('token');
+        const qs = params.toString();
+        history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+      }
+      return sessionStorage.getItem(TOKEN_KEY) || '';
+    })();
+    // 所有 API 呼叫一律經過這裡,才會帶上 token
+    function apiFetch(path, opts = {}) {
+      const headers = new Headers(opts.headers || {});
+      if (authToken) headers.set('Authorization', 'Bearer ' + authToken);
+      return fetch(path, { ...opts, headers });
+    }
+
     const view = ref('home');
     const setupMode = ref('guided');
     const urlMode = ref('vu'); // 'vu' or 'rate' — URL mode only
@@ -3206,7 +3267,8 @@ createApp({
 
     function connect() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${location.host}/ws`);
+      const wsQuery = authToken ? '?token=' + encodeURIComponent(authToken) : '';
+      ws = new WebSocket(`${proto}//${location.host}/ws` + wsQuery);
 
       ws.onclose = () => setTimeout(connect, 2000);
 
@@ -3216,13 +3278,18 @@ createApp({
         if (d.scenario_info) {
           const prev = scenarioInfo.value;
           scenarioInfo.value = d.scenario_info;
-          setupMode.value = 'scenario';
-          // Sync default override values only on first load
+          // Sync mode and default override values only on first load
           if (!prev) {
+            setupMode.value = 'scenario';
             scenarioVUs.value      = d.scenario_info.max_vus || 10;
             const s = Math.round(d.scenario_info.total_sec || 120);
             scenarioDuration.value = s % 60 === 0 ? (s / 60) + 'm' : s + 's';
           }
+        }
+
+        if (!firstMessageSeen) {
+          firstMessageSeen = true;
+          restoreFromFirstMessage(d);
         }
 
         if (d.guided_profile) {
@@ -3278,6 +3345,34 @@ createApp({
       };
     }
 
+    // 開頁/重新整理後,只依第一則 WS 訊息恢復一次畫面:後端已跑完就直接顯示結果頁,
+    // 用 --scenario 啟動就直接進情境預覽。之後使用者回首頁不會再被拉回來。
+    let firstMessageSeen = false;
+    function restoreFromFirstMessage(d) {
+      if (view.value !== 'home') return;
+      if (d.state === 'done' && d.discover_mode) {
+        discoverProbes.value = d.discover_probes || [];
+        discoverResult.value = d.discover_result || null;
+        discoverProbeSeq.value = d.discover_probe_seq || [];
+        discoverCurrent.value = null;
+        view.value = 'discover-result';
+        return;
+      }
+      if (d.state === 'done' && d.result) {
+        Object.assign(snap, d);
+        finalResult.value = d.result;
+        if (d.result.guided_verdict) testMode.value = 'guided';
+        lastStepMetrics.value = d.step_metrics?.length ? [...d.step_metrics] : [];
+        lastGroupMetrics.value = d.group_metrics?.length ? [...d.group_metrics] : [];
+        view.value = 'result';
+        return;
+      }
+      if (d.state !== 'running' && d.scenario_info) {
+        setupMode.value = 'scenario';
+        view.value = 'setup';
+      }
+    }
+
     async function runTest() {
       submitting.value = true;
       formError.value = '';
@@ -3290,7 +3385,7 @@ createApp({
           vus: isRate ? 0 : form.vus,
           rps: isRate ? form.rps : 0,
         };
-        const res = await fetch('/api/run', {
+        const res = await apiFetch('/api/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -3314,7 +3409,7 @@ createApp({
           override_vus:      scenarioVUs.value      || 0,
           override_duration: scenarioDuration.value || '',
         };
-        const res = await fetch('/api/run', {
+        const res = await apiFetch('/api/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -3345,7 +3440,7 @@ createApp({
           traffic_shape: guided.traffic_shape,
           scenario_kind: guided.scenario_kind,
         };
-        const res = await fetch('/api/run', {
+        const res = await apiFetch('/api/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ profile }),
@@ -3406,7 +3501,7 @@ createApp({
       formError.value     = '';
       try {
         const data = await file.arrayBuffer();
-        const res  = await fetch('/api/import-har', {
+        const res  = await apiFetch('/api/import-har', {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
           body: data,
@@ -3459,7 +3554,7 @@ createApp({
       formError.value = '';
       try {
         const text = await file.text();
-        const res = await fetch('/api/scenario', {
+        const res = await apiFetch('/api/scenario', {
           method: 'POST',
           headers: { 'Content-Type': 'application/yaml' },
           body: text,
@@ -3493,7 +3588,7 @@ createApp({
       submitting.value = true;
       formError.value = '';
       try {
-        const res = await fetch('/api/discover', {
+        const res = await apiFetch('/api/discover', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -3511,7 +3606,24 @@ createApp({
       }
     }
 
-    async function stopTest() { await fetch('/api/stop', { method: 'POST' }); }
+    // 下載報告經 apiFetch 帶 token(直接用 <a href> 無法帶 Authorization header)
+    const reportError = ref('');
+    async function downloadReport() {
+      reportError.value = '';
+      try {
+        const res = await apiFetch('/api/report');
+        if (!res.ok) { reportError.value = (await res.text()) || '報告下載失敗'; return; }
+        const blob = await res.blob();
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = href; a.download = 'ramplio-report.html'; a.click();
+        URL.revokeObjectURL(href);
+      } catch (err) {
+        reportError.value = err.message || '報告下載失敗';
+      }
+    }
+
+    async function stopTest() { await apiFetch('/api/stop', { method: 'POST' }); }
     function resetSetup() { view.value = 'home'; formError.value = ''; }
     // ── Generate wizard ────────────────────────────────
     function addGenColumn() { gen.columns.push({ name: '', kind: 'int_seq', start: 1, listRaw: '' }); }
@@ -3561,7 +3673,7 @@ createApp({
     async function generateScenario() {
       genSubmitting.value = true; genError.value = '';
       try {
-        const res = await fetch('/api/generate', {
+        const res = await apiFetch('/api/generate', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(buildGenRequest(false)),
         });
@@ -3579,13 +3691,13 @@ createApp({
     async function generateAndRun() {
       submitting.value = true; genError.value = '';
       try {
-        const res = await fetch('/api/generate', {
+        const res = await apiFetch('/api/generate', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(buildGenRequest(true)),
         });
         if (!res.ok) { genError.value = await res.text(); return; }
         genResult.value = await res.json();
-        const runRes = await fetch('/api/run', {
+        const runRes = await apiFetch('/api/run', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({}),
         });
@@ -3614,7 +3726,6 @@ createApp({
     function pickMode(mode) {
       setupMode.value = mode;
       if (mode === 'guided') wizardStep.value = 1;
-      if (mode === 'scenario') clearScenario();
       if (mode === 'generate') { genResult.value = null; genError.value = ''; }
       view.value = 'setup';
     }
@@ -3644,6 +3755,8 @@ createApp({
     // 標籤與數值格式由後端(baseline 套件)給定,前端不自備第二份規則。
     const CMP_WORDS = { regressed: '退步', improved: '改善', stable: '持平' };
     const cmpWord = v => CMP_WORDS[v] || v;
+    // 自動比較（同目標、同設定的上一筆紀錄）與手動上傳的基準用不同標題,使用者才知道在跟誰比
+    const cmpTitle = c => c.auto_previous ? '跟上一次比（同一個目標、同樣設定）' : '容量回歸比較（本次 vs 基準）';
     function cmpConclusion(c) {
       if (!c.regressed) return '結論：✓ 沒有超出容差的退步，整體持平或更好。';
       const n = c.deltas.filter(d => d.verdict === 'regressed').length;
@@ -3662,7 +3775,7 @@ createApp({
       formError.value = '';
       try {
         const text = await file.text();
-        const res = await fetch('/api/baseline', {
+        const res = await apiFetch('/api/baseline', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: text,
@@ -3674,13 +3787,13 @@ createApp({
       }
     }
     async function clearBaseline() {
-      try { await fetch('/api/baseline', { method: 'DELETE' }); } catch {}
+      try { await apiFetch('/api/baseline', { method: 'DELETE' }); } catch {}
       baselineInfo.value = null;
     }
     // 重新整理後從 status 恢復顯示——GUI 不可與 controller 實際狀態脫鉤
     async function restoreBaselineStatus() {
       try {
-        const res = await fetch('/api/status');
+        const res = await apiFetch('/api/status');
         if (!res.ok) return;
         const d = await res.json();
         if (d.baseline) baselineInfo.value = d.baseline;
@@ -3878,6 +3991,7 @@ createApp({
     }
 
     return {
+      downloadReport, reportError, cmpTitle,
       view, setupMode, urlMode, submitting, uploadLoading, formError,
       form, finalResult, snap, scenarioInfo, fileInput,
       harInput, harDragging,

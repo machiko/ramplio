@@ -644,7 +644,14 @@ ramplio run --scenario smoke.yaml --dashboard
 
 # 指定 port
 ramplio run --scenario smoke.yaml --dashboard --dashboard-port 8080
+
+# 讓同網段其他機器連進來（必須同時設 token，否則拒絕啟動）
+ramplio run --dashboard --dashboard-host 0.0.0.0 --dashboard-token "$(openssl rand -hex 16)"
 ```
+
+儀表板預設只綁 `127.0.0.1`，啟動時印出並自動開啟 `http://127.0.0.1:9999/`。改用 `--dashboard-host` 綁其他位址時必須加 `--dashboard-token`，印出的網址會帶 `?token=`，瀏覽器開啟後 token 存在分頁內、網址列自動抹掉。沒設 token 時，會改變狀態的 API（開跑、停止、上傳）只接受從儀表板頁面本身送出的同源請求，其他網頁或腳本會被拒絕（403）；要用腳本呼叫 API 請設 token 並帶 `Authorization: Bearer`。
+
+快速測試（URL）與探測上限跑完會跟 CLI 一樣自動存進 `.ramplio/runs/`，並跟同目標、同設定的上一筆（CLI 或儀表板跑的都算）比較，結果頁直接出現「跟上一次比」卡片；`--no-history` 可關閉。結果頁可下載 HTML 報告，重新整理也會停在結果頁。
 
 開啟後從首頁「你想做什麼？」選擇入口，整個操作以頂部 **① 設定 → ② 執行中 → ③ 結果** 進度列指引，隨時知道走到哪一步：
 
@@ -752,7 +759,9 @@ Flags:
       --no-preflight          略過開跑前的可達性預檢
       --dns-cache             快取 DNS 查詢
       --dashboard             開啟即時網頁儀表板
+      --dashboard-host string 儀表板綁定位址（預設 127.0.0.1；其他位址必須搭配 --dashboard-token）
       --dashboard-port int    儀表板 port（預設 9999）
+      --dashboard-token string 儀表板 token（綁非本機位址時必填）
       --prometheus string     Prometheus 指標端點
       --worker stringArray    分散式測試：Worker 位址
 ```

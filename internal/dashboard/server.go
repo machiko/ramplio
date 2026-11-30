@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -73,6 +76,7 @@ type wsMessage struct {
 // It also exposes a REST control API for starting and stopping tests.
 type Server struct {
 	ctrl     Controller
+	host     string
 	port     int
 	token    string
 	upgrader websocket.Upgrader
@@ -81,16 +85,20 @@ type Server struct {
 }
 
 // New creates a dashboard Server backed by the given Controller.
+// host defaults to DefaultHost (loopback only) when empty.
 // token, if non-empty, enables Bearer-token protection on state-changing endpoints.
-func New(ctrl Controller, port int, token string) *Server {
-	return &Server{
+func New(ctrl Controller, host string, port int, token string) *Server {
+	if host == "" {
+		host = DefaultHost
+	}
+	s := &Server{
 		ctrl:  ctrl,
+		host:  host,
 		port:  port,
 		token: token,
-		upgrader: websocket.Upgrader{
-			CheckOrigin: func(*http.Request) bool { return true },
-		},
 	}
+	s.upgrader = websocket.Upgrader{CheckOrigin: s.sameOrigin}
+	return s
 }
 
 // requireToken is middleware that enforces Bearer token auth when s.token is set.
@@ -121,18 +129,21 @@ func (s *Server) Addr() string { return s.addr }
 // Start begins serving the dashboard in the background. It returns when the
 // HTTP listener is ready. The server shuts down gracefully when ctx is cancelled.
 func (s *Server) Start(ctx context.Context) error {
+	if err := CheckBind(s.host, s.token); err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.serveDashboard)
 	mux.HandleFunc("/ws", s.requireToken(s.handleWS))
-	mux.HandleFunc("/api/run", s.requireToken(s.handleRun))
-	mux.HandleFunc("/api/stop", s.requireToken(s.handleStop))
+	mux.HandleFunc("/api/run", s.guardOrigin(s.requireToken(s.handleRun)))
+	mux.HandleFunc("/api/stop", s.guardOrigin(s.requireToken(s.handleStop)))
 	mux.HandleFunc("/api/status", s.handleStatus)
-	mux.HandleFunc("/api/scenario", s.requireToken(s.handleScenario))
-	mux.HandleFunc("/api/generate", s.requireToken(s.handleGenerate))
-	mux.HandleFunc("/api/import-har", s.requireToken(s.handleImportHAR))
+	mux.HandleFunc("/api/scenario", s.guardOrigin(s.requireToken(s.handleScenario)))
+	mux.HandleFunc("/api/generate", s.guardOrigin(s.requireToken(s.handleGenerate)))
+	mux.HandleFunc("/api/import-har", s.guardOrigin(s.requireToken(s.handleImportHAR)))
 	mux.HandleFunc("/api/report", s.handleReport)
-	mux.HandleFunc("/api/discover", s.requireToken(s.handleDiscover))
-	mux.HandleFunc("/api/baseline", s.requireToken(s.handleBaseline))
+	mux.HandleFunc("/api/discover", s.guardOrigin(s.requireToken(s.handleDiscover)))
+	mux.HandleFunc("/api/baseline", s.guardOrigin(s.requireToken(s.handleBaseline)))
 
 	// ReadHeaderTimeout guards against slowloris-style header stalls. Read/Write
 	// timeouts are deliberately omitted: /ws streams metrics on a long-lived
@@ -142,7 +153,7 @@ func (s *Server) Start(ctx context.Context) error {
 
 	ready := make(chan error, 1)
 	go func() {
-		ln, err := newListener(s.port)
+		ln, err := newListener(s.host, s.port)
 		if err != nil {
 			ready <- err
 			return
@@ -423,4 +434,67 @@ func toWSGroupMetrics(groups []metrics.GroupSummary) []GroupMetric {
 		}
 	}
 	return out
+}
+
+// DefaultHost 是 dashboard 預設綁定的位址:只有本機連得到。
+const DefaultHost = "127.0.0.1"
+
+// isLoopbackHost 判斷綁定位址是否只接受本機連線。
+// "localhost" 照名稱視為本機;其他主機名稱無法在這裡確定解析結果,一律當作對外。
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// CheckBind 在非 loopback 綁定又沒設 token 時拒絕啟動(fail-closed,
+// 與 --allow-write 同一原則):同網段的任何人都能叫這台機器去壓測任意目標。
+// host 為空視為 DefaultHost。
+func CheckBind(host, token string) error {
+	if host == "" || isLoopbackHost(host) || token != "" {
+		return nil
+	}
+	return fmt.Errorf("dashboard 綁定 %s 會讓其他機器連得到,必須加 --dashboard-token 才能啟動"+
+		"(只在本機用就不要設 --dashboard-host)", host)
+}
+
+// isStateChanging 是會改變伺服器狀態的方法;這些方法在沒設 token 時必須帶同源 Origin。
+func isStateChanging(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return true
+}
+
+// sameOrigin 是 /ws 與所有改狀態 /api/* 共用的同源守門:
+//   - Sec-Fetch-Site 由瀏覽器填寫、網頁改不了:存在且不是 same-origin/none → 拒絕;
+//   - Origin 存在且 host 不等於 r.Host → 拒絕(含 "null");
+//   - 沒設 token 時,改狀態的請求必須帶同源 Origin(沒有其他憑據可信)。
+func (s *Server) sameOrigin(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+			return false
+		}
+		return true
+	}
+	return s.token != "" || !isStateChanging(r.Method)
+}
+
+// guardOrigin 把 sameOrigin 套在 HTTP 路由上;不碰各 API 原本的 Content-Type 契約。
+func (s *Server) guardOrigin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if isStateChanging(r.Method) && !s.sameOrigin(r) {
+			http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
 }

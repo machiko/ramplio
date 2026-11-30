@@ -16,6 +16,9 @@ type CompareSnap struct {
 	Deltas            []CompareDelta `json:"deltas"`
 	Regressed         bool           `json:"regressed"`
 	Warnings          []string       `json:"warnings,omitempty"`
+	// AutoPrevious 表示比較對象是同目標、同設定的上一筆自動紀錄(不是手動上傳的
+	// 基準);前端據此把標題換成「跟上一次比」。
+	AutoPrevious bool `json:"auto_previous,omitempty"`
 }
 
 // CompareDelta 是單一指標的比較快照;Before/After 以格式化字串輸出,
