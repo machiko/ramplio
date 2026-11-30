@@ -58,7 +58,7 @@
 - 2026-11-30 情境 5 不真的跑 30s：`vuProfileLine(50, 30s)` 斷言完整字串，再實跑 `--vus 2 -d 300ms` 斷言 stdout 含對應輪廓行，證明 runURL 有印且數字來自同一函式。
 - 2026-11-30 情境 6：從 verify 抽出 `verifyRampConfig(url, vus, dur)`（verify.go 內，屬計畫檔案）以便函式層級斷言 stages。
 - 2026-11-30 輪廓行標點：規格例句用全形「：（）」，實作改用與 `rateProfileLine` 相同的半形「:()」，讓 `--vus` 與 `--rps` 兩種輪廓行一致（規格寫「風格對齊 rateProfileLine」）。
-- 2026-11-30 第 4 段審查無 CRITICAL／HIGH。MEDIUM-1 修正：情境 4 伺服器停留時間 20ms → 50ms，讓在途數更貼近 active VU、減少請求間空檔造成的低估；改回單段舊行為驗證仍紅（窗內最大在途 6），已還原。LOW-1、LOW-2 依使用者決定不處理。
+- 2026-11-30 第 4 段審查無 CRITICAL／HIGH。MEDIUM-1 修正：情境 4 伺服器停留時間 20ms → 50ms，讓在途數更貼近 active VU、減少請求間空檔造成的低估；改回單段舊行為驗證仍紅（窗內最大在途 6），已還原。LOW-1、LOW-2 依審查建議不處理（影響很小）。
 
 ## History
 
