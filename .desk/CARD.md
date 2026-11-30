@@ -3,7 +3,7 @@
 - 分支：`feat/dashboard-g1`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/dashboard-g1`）
 - 基準：`main` @ d18958e（v3.5.0）
 - 規模：一般（含資安面：存取控制、綁定位址）
-- 狀態：第 2、3 段完成（2026-11-30，commit fa6d660）：完成檢查與 `go test -race ./...`／build／vet／gofmt 全綠；golangci-lint 待 CI 確認。下一步：主對話瀏覽器端到端實測，再進第 4 段獨立審查（含資安）
+- 狀態：第 5 段第 1 輪修正完成（2026-11-30）：H1、M1、L1 已修，完成檢查、`go test -race ./...`、build、vet、gofmt 全綠；golangci-lint 待 CI 確認。下一步：回第 4 段複審（含資安），以及主對話的瀏覽器端到端實測
 
 ## 規格
 
@@ -150,10 +150,20 @@ agy pane 會保留，實作期間可以繼續問它。
 - 2026-11-30（實作）**discover 也套用「上傳 baseline 優先」**：以前 discover 完全不跟上傳的 baseline 比較。現在照目標 6 的規則先比上傳的；如果上傳的是 run 型 baseline（沒有 discover 區段），比較失敗只在 stderr 警告、不掛卡片，留存照常。
 - 2026-11-30（實作）**`CheckBind` 放在 dashboard 套件**：`runDashboard` 在任何副作用（綁 port、開瀏覽器）之前先檢查；`Server.Start` 也會再檢查一次（縱深防禦）。`localhost` 照名稱視為 loopback；其他主機名稱無法確定解析結果，一律當作對外。
 - 2026-11-30（實作）`runDashboard` 參數改用 `dashboardOptions` 結構：原本已有 10 個位置參數，再加 host、noHistory 就太容易傳錯。
-- 2026-11-30（實作，計畫外觀察，未處理）：`/api/report` 與 `/api/status` 原本就不檢查 token。設了 token 時，同網段的人仍讀得到最近一次的結果和報告。另外沒有檢查 `Host` header，DNS rebinding 可以繞過同源守門，因為那時連線的 host 等於 Origin。這兩點都不在本卡目標內，交給第 4 段審查裁決要不要另開卡。
+- 2026-11-30（第 5 段第 1 輪）**H1 DNS rebinding**：loopback 綁定時，所有路由都套 Host 守門（`guardHost` 包住整個 mux，涵蓋 `/`、`/ws`、全部 `/api/*`，GET 也算）。Host 去掉 port、`[]` 和尾端的 `.` 後，只接受 `localhost`（不分大小寫）或 loopback IP，其他一律 403。非 loopback 綁定一定有 token，使用者會用區網 IP 或主機名稱連進來，所以不做白名單。這個分支用套件內測試直接呼叫 `hostAllowed` 驗證，不實際綁 0.0.0.0，免得測試在開發機上對外開 port。代價：用 `/etc/hosts` 自訂名稱指向本機的連法會被拒，已寫進 CHANGELOG。
+- 2026-11-30（第 5 段第 1 輪）**M1**：`/api/status`、`/api/report` 包上 `requireToken`，前端已經用 apiFetch 帶 Bearer。舊測試 `TestServer_Token_AllowsStatusWithoutCredential` 釘的正是這次要改掉的行為，所以換成 `TestServer_Token_StatusRequiresToken`／`ReportRequiresToken`（沒 auth 回 401，有 Bearer 回 200／404）。另加 `TestServer_NoToken_StatusAndReportOpen`，確認沒設 token 時行為不變。這是收緊不是放寬。
+- 2026-11-30（第 5 段第 1 輪）**L1**：`dashboardBrowserURL` 遇到 unspecified 位址（0.0.0.0、::）一律印並開啟 `127.0.0.1`。綁 `::` 的雙堆疊 socket 也接受 IPv4，網址也跟預設綁定時一致。原本 `[::]` 對應 `[::1]` 的測試案例改成 `127.0.0.1`。
+- 2026-11-30（第 5 段第 1 輪，不處理，建議另開卡）：
+  - L2：token 改放 URL fragment，避免出現在伺服器日誌或 Referer。
+  - L3：token 改用常數時間比較（`subtle.ConstantTimeCompare`）。
+  - done 狀態下重新載入 scenario 時，恢復畫面的優先序（目前結果頁優先於情境預覽）。
+  - Stop 後立刻 Start 的既有 state 競態。
+- 2026-11-30（實作，計畫外觀察；第 5 段第 1 輪已處理：DNS rebinding＝H1，status／report 的 token＝M1）：`/api/report` 與 `/api/status` 原本就不檢查 token。設了 token 時，同網段的人仍讀得到最近一次的結果和報告。另外沒有檢查 `Host` header，DNS rebinding 可以繞過同源守門，因為那時連線的 host 等於 Origin。這兩點都不在本卡目標內，交給第 4 段審查裁決要不要另開卡。
 
 ## History
 
 - 2026-11-30 開卡，規格經使用者確認。（f746b93）
 - 2026-11-30 第 2 段：先寫驗收 1–8 的測試，再加最小簽章 stub 讓測試編譯，跑完成檢查得到 RED。dashboard 套件有 9 個頂層、12 個子測試失敗，例如跨站 POST 拿到 202、預設沒綁 127.0.0.1、前端標記不存在。cmd 套件有 9 個失敗，例如紀錄 0 筆、Compare 為 nil、guided 網址含 SECRET、缺 `--dashboard-host`。`TestDashboardHost_RefusesNonLoopbackWithoutToken` 在 stub 下會真的啟動並阻塞，RED 時用 `-skip` 排除（第一次沒排除，可能開了一個隨機 port 的瀏覽器分頁）。實作後完成檢查轉綠。（fa6d660）
 - 2026-11-30 第 3 段：`go test -race ./...` 全部 ok；`go build ./...`、`go vet ./...` 通過；`gofmt -l .` 無輸出；內嵌 script 用 `node --check` 檢查語法正確。golangci-lint 本機沒裝，待 CI 確認。
+- 2026-11-30 第 4 段資安審查：1 HIGH（H1 DNS rebinding）、1 MEDIUM（M1 status／report 沒有 token 保護）、數條 LOW。
+- 2026-11-30 第 5 段第 1 輪：先寫測試，並加 `hostAllowed` stub（一律回 true）讓測試編譯。RED：dashboard 套件有 `TestOrigin_DNSRebindingHostRejected` 6 個子項（POST stop／run、GET status／report／`/`、ws）、`TestOrigin_LookalikeHostsRejected` 4 項、`TestServer_Token_StatusRequiresToken`、`TestServer_Token_ReportRequiresToken`、`TestOrigin_NonLoopbackBindSkipsHostAllowlist` 失敗，原因是拿到 200／101 而不是 403／401。cmd 套件的 `TestDashboardHost_BrowserURL` 拿到 `[::1]`，預期是 `127.0.0.1`。修正後完成檢查、`go test -race ./...`、build、vet、gofmt 全綠。
