@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ramplio — How many users can your service handle?</title>
+  <meta name="description" content="Ramplio answers how many users your HTTP service can handle. Open source, runs fully on your machine, zero telemetry.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6 27h4.5l4-9H10z' fill='%237b2ff7'/%3E%3Cpath d='M13 27h4.5l4-15H17z' fill='%23ff2d75'/%3E%3Cpath d='M20 27h4.5l4-21H24z' fill='%23ff9e2c'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="Ramplio">
+      <svg class="brand-mark" width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M6 27 L10.5 27 L14.5 18 L10 18 Z" fill="#7b2ff7"/>
+        <path d="M13 27 L17.5 27 L21.5 12 L17 12 Z" fill="#ff2d75"/>
+        <path d="M20 27 L24.5 27 L28.5 6 L24 6 Z" fill="#ff9e2c"/>
+      </svg>
+      <span class="brand-word">Rampl<span class="rampi"></span>o</span>
+    </a>
+    <nav class="topnav" aria-label="Primary">
+      <a href="#install" data-i18n="nav.install">Install</a>
+      <a href="#features" data-i18n="nav.features">Features</a>
+      <a href="https://github.com/machiko/ramplio" rel="noopener noreferrer">GitHub</a>
+      <button type="button" class="lang-toggle" id="lang-toggle" data-i18n-aria="lang.aria" aria-label="Switch language">
+        <svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="m475-80 185-480h79L924-80h-65l-45-117H584L539-80h-64ZM162-201l-42-42 201-201q-51-53-85.5-107.5T183-660h65q16 43 43.5 85t72.5 88q46-48 85-117.5T505-740H40v-60h290v-80h60v80h290v60H567q-17 78-61.5 159.5T406-443l102 104-24 63-121-125-201 200Zm443-51h188l-94-248-94 248Z"/></svg>
+        <span data-i18n="lang.switch">中文</span>
+      </button>
+    </nav>
+  </header>
+
+  <main id="top">
+    <!-- ── Hero ─────────────────────────────────────────────── -->
+    <section class="hero" aria-labelledby="hero-title">
+      <h1 id="hero-title" data-i18n="hero.title">How many users can your service handle?</h1>
+      <p class="hero-sub" data-i18n="hero.sub">Give Ramplio a URL. It ramps up the load step by step, finds where your service starts to struggle, and tells you the safe limit in plain words — all from your own machine.</p>
+
+      <div class="replay" aria-labelledby="replay-title">
+        <div class="replay-head">
+          <div>
+            <h2 id="replay-title" class="replay-title" data-i18n="replay.title">Capacity discovery, replayed</h2>
+            <p class="replay-cmd"><code>ramplio https://api.example.com/products</code></p>
+          </div>
+          <span class="badge" data-i18n="replay.badge">Pre-recorded demo data</span>
+        </div>
+
+        <div class="tiles" role="group" data-i18n-aria="replay.tiles" aria-label="Live probe readings">
+          <div class="tile">
+            <span class="tile-label" data-i18n="tile.rate">Request rate</span>
+            <span class="tile-value"><span id="v-rate">0</span> <small data-i18n="unit.rps">req/s</small></span>
+          </div>
+          <div class="tile">
+            <span class="tile-label" data-i18n="tile.p99">p99 latency</span>
+            <span class="tile-value" id="v-p99">—</span>
+          </div>
+          <div class="tile">
+            <span class="tile-label" data-i18n="tile.err">Error rate</span>
+            <span class="tile-value" id="v-err">—</span>
+          </div>
+          <div class="tile">
+            <span class="tile-label" data-i18n="tile.status">Status</span>
+            <span class="tile-value status" id="v-status" data-status="idle">—</span>
+          </div>
+        </div>
+
+        <figure class="chart-wrap">
+          <svg id="chart" class="chart" viewBox="0 0 640 260" role="img" data-i18n-aria="chart.aria" aria-label="p99 latency at each request rate, log scale">
+            <g class="grid">
+              <line x1="56" y1="20" x2="624" y2="20"/>
+              <line x1="56" y1="80" x2="624" y2="80"/>
+              <line x1="56" y1="140" x2="624" y2="140"/>
+              <line x1="56" y1="200" x2="624" y2="200"/>
+            </g>
+            <g class="axis-y">
+              <text x="48" y="24">10s</text>
+              <text x="48" y="84">1s</text>
+              <text x="48" y="144">100ms</text>
+              <text x="48" y="204">10ms</text>
+            </g>
+            <!-- 門檻線與 ramplio discover 的判定相同:p99 > 2s 警告、> 3s 失敗 -->
+            <line class="limit warn" x1="56" y1="61.9" x2="624" y2="61.9"/>
+            <text class="limit-label warn" x="64" y="75" data-i18n="chart.warn">warn: p99 &gt; 2s</text>
+            <line class="limit fail" x1="56" y1="51.4" x2="624" y2="51.4"/>
+            <text class="limit-label fail" x="64" y="46" data-i18n="chart.fail">fail: p99 &gt; 3s</text>
+            <g class="axis-x" id="axis-x"></g>
+            <text class="axis-title" x="340" y="252" data-i18n="chart.x">requests per second</text>
+            <polyline id="chart-line" class="line" points=""/>
+            <g id="chart-points"></g>
+            <circle id="chart-cursor" class="cursor" r="5" cx="-10" cy="-10"/>
+          </svg>
+        </figure>
+
+        <ol class="probe-log" id="probe-log" aria-live="polite"></ol>
+
+        <div class="verdict" id="verdict" hidden>
+          <h3 class="verdict-title" data-i18n="verdict.title">Capacity report</h3>
+          <dl class="verdict-grid">
+            <dt data-i18n="verdict.safe">Safe limit</dt>
+            <dd id="verdict-safe"></dd>
+            <dt data-i18n="verdict.break">Breaking point</dt>
+            <dd id="verdict-break"></dd>
+          </dl>
+          <p class="verdict-plain" id="verdict-plain"></p>
+        </div>
+
+        <div class="controls">
+          <button type="button" class="btn" id="btn-play">
+            <svg class="icon icon-pause" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M525-200v-560h235v560H525Zm-325 0v-560h235v560H200Zm385-60h115v-440H585v440Zm-325 0h115v-440H260v440Zm0-440v440-440Zm325 0v440-440Z"/></svg>
+            <svg class="icon icon-play" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true" hidden><path d="M320-203v-560l440 280-440 280Zm60-280Zm0 171 269-171-269-171v342Z"/></svg>
+            <span id="btn-play-label" data-i18n="btn.pause">Pause</span>
+          </button>
+          <button type="button" class="btn" id="btn-replay">
+            <svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M339.5-108Q274-136 225-185t-77-114.5Q120-365 120-440h60q0 125 87.5 212.5T480-140q125 0 212.5-87.5T780-440q0-125-85-212.5T485-740h-23l73 73-41 42-147-147 147-147 41 41-78 78h23q75 0 140.5 28T735-695q49 49 77 114.5T840-440q0 75-28 140.5T735-185q-49 49-114.5 77T480-80q-75 0-140.5-28Z"/></svg>
+            <span data-i18n="btn.replay">Replay</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Install ──────────────────────────────────────────── -->
+    <section class="section" id="install" aria-labelledby="install-title">
+      <h2 id="install-title" data-i18n="install.title">Install in 30 seconds</h2>
+      <p class="section-sub" data-i18n="install.sub">A single binary. Runs on your machine; nothing is sent anywhere.</p>
+
+      <div class="tabs" role="tablist" data-i18n-aria="install.tabs" aria-label="Install methods">
+        <button type="button" role="tab" class="tab" id="tab-docker" aria-controls="panel-docker" aria-selected="true">Docker</button>
+        <button type="button" role="tab" class="tab" id="tab-brew" aria-controls="panel-brew" aria-selected="false" tabindex="-1">Homebrew</button>
+        <button type="button" role="tab" class="tab" id="tab-go" aria-controls="panel-go" aria-selected="false" tabindex="-1">Go</button>
+        <button type="button" role="tab" class="tab" id="tab-dl" aria-controls="panel-dl" aria-selected="false" tabindex="-1" data-i18n="install.download">Download</button>
+      </div>
+      <div class="tab-panel" role="tabpanel" id="panel-docker" aria-labelledby="tab-docker">
+        <div class="cmd"><code>docker run --rm ghcr.io/machiko/ramplio https://example.com</code><button type="button" class="copy" data-i18n-aria="copy.aria" aria-label="Copy command"><svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M300-200q-24 0-42-18t-18-42v-560q0-24 18-42t42-18h440q24 0 42 18t18 42v560q0 24-18 42t-42 18H300Zm0-60h440v-560H300v560ZM180-80q-24 0-42-18t-18-42v-620h60v620h500v60H180Zm120-180v-560 560Z"/></svg><span class="copy-label" data-i18n="copy.label">Copy</span></button></div>
+        <p class="panel-note" data-i18n="install.docker.note">linux/amd64 and linux/arm64. Inside the container, localhost is the container itself — use host.docker.internal to reach your machine.</p>
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="panel-brew" aria-labelledby="tab-brew" hidden>
+        <div class="cmd"><code>brew install machiko/tap/ramplio</code><button type="button" class="copy" data-i18n-aria="copy.aria" aria-label="Copy command"><svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M300-200q-24 0-42-18t-18-42v-560q0-24 18-42t42-18h440q24 0 42 18t18 42v560q0 24-18 42t-42 18H300Zm0-60h440v-560H300v560ZM180-80q-24 0-42-18t-18-42v-620h60v620h500v60H180Zm120-180v-560 560Z"/></svg><span class="copy-label" data-i18n="copy.label">Copy</span></button></div>
+        <p class="panel-note" data-i18n="install.brew.note">Coming soon: the Homebrew tap is not live yet. Use Docker, Go or a prebuilt binary for now.</p>
+      </div>
+      <div class="tab-panel" role="tabpanel" id="panel-go" aria-labelledby="tab-go" hidden>
+        <div class="cmd"><code>go install github.com/machiko/ramplio/v3/cmd/ramplio@latest</code><button type="button" class="copy" data-i18n-aria="copy.aria" aria-label="Copy command"><svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M300-200q-24 0-42-18t-18-42v-560q0-24 18-42t42-18h440q24 0 42 18t18 42v560q0 24-18 42t-42 18H300Zm0-60h440v-560H300v560ZM180-80q-24 0-42-18t-18-42v-620h60v620h500v60H180Zm120-180v-560 560Z"/></svg><span class="copy-label" data-i18n="copy.label">Copy</span></button></div>
+        <p class="panel-note" data-i18n="install.go.note">Requires Go 1.25 or later.</p>
+      </div>
+      <div class="tab-panel" role="tabpanel" id="panel-dl" aria-labelledby="tab-dl" hidden>
+        <p class="panel-note" data-i18n="install.dl.note">Prebuilt binaries for macOS (arm64/amd64), Linux (amd64/arm64) and Windows (amd64). Unzip and run — no dependencies.</p>
+        <a class="btn btn-primary" href="https://github.com/machiko/ramplio/releases" rel="noopener noreferrer" data-i18n="install.dl.link">Open GitHub Releases</a>
+      </div>
+      <p class="copy-status" id="copy-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- ── Features ─────────────────────────────────────────── -->
+    <section class="section" id="features" aria-labelledby="features-title">
+      <h2 id="features-title" data-i18n="features.title">Why Ramplio</h2>
+      <div class="cards">
+        <article class="card">
+          <svg class="card-icon" width="28" height="28" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M473.5-303.5Q517-305 537-336l216-339-335 219q-30 20-32 64t21 67q23 23 66.5 21.5ZM478-799q57 0 119 18.5T716-717l-52 37q-45-30-96.5-44.5T477.98-739q-140.47 0-239.23 100.22Q140-538.57 140-396.02 140-351 152.5-305q12.5 46 35.5 85h579q22-36 35-84t13-94q0-42-12.5-90.5T758-578l39-52q38 56 57 112.5T875-404q2 60-12 113t-41 98q-12 23-25.5 28t-33.5 5H192q-17 0-33.5-8.5T134-193q-26-48-40-97.5T80-396q0-83 31.5-156.5t85.5-128Q251-735 323.68-767T478-799Zm-9 331Z"/></svg>
+          <h3 data-i18n="f1.title">Capacity in plain words</h3>
+          <p data-i18n="f1.body">Not a wall of percentiles: Ramplio tells you the safe limit, the breaking point and what it means for your users.</p>
+        </article>
+        <article class="card">
+          <svg class="card-icon" width="28" height="28" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="m346-60-76-130-151-31 17-147-96-112 96-111-17-147 151-31 76-131 134 62 134-62 77 131 150 31-17 147 96 111-96 112 17 147-150 31-77 130-134-62-134 62Zm27-79 107-45 110 45 67-100 117-30-12-119 81-92-81-94 12-119-117-28-69-100-108 45-110-45-67 100-117 28 12 119-81 94 81 92-12 121 117 28 70 100Zm107-341Zm-43 133 227-225-45-41-182 180-95-99-46 45 141 140Z"/></svg>
+          <h3 data-i18n="f2.title">Numbers you can verify</h3>
+          <p data-i18n="f2.body">ramplio verify injects a known latency distribution and checks the measurement against it. If Ramplio is off, it fails — put it in CI.</p>
+        </article>
+        <article class="card">
+          <svg class="card-icon" width="28" height="28" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M818-56 703-171H248q-88 0-148-59T40-377q0-80 50.5-134T217-577q2-14 6.5-31.5T236-640L70-806l42-42L861-99l-43 43ZM248-231h397L285-591q-11 15-14.5 34t-3.5 37h-19q-62 0-105 39.5t-43 101q0 61.5 43 105T248-231Zm216-181Zm390 210-47-47q25-17 39-38t14-50q0-43-31-73.5T755-441h-67v-81q0-88-61-147.5T478.47-729q-28.47 0-60.97 9T358-691l-42-42q36-29 77.5-42.5T478-789q111 0 190.5 79T748-520v21q72-1 122 45t50 117q0 35-16.5 73.5T854-202ZM583-470Z"/></svg>
+          <h3 data-i18n="f3.title">100% local, zero telemetry</h3>
+          <p data-i18n="f3.body">The CLI, the live dashboard and the HTML reports run on your machine and load nothing from the internet. No accounts, no analytics.</p>
+        </article>
+        <article class="card">
+          <svg class="card-icon" width="28" height="28" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M153-73q-33-33-33-81t33.25-81q33.25-33 80.75-33 14 0 24.5 2.5T280-258l85-106q-19-23-29-52.5t-5-61.5l-121-41q-15 25-39.5 39T114-466q-47.5 0-80.75-33.25T0-580q0-47.5 33.25-80.75T114-694q47.5 0 80.75 33.25T228-580v4l122 42q18-32 43.5-49t56.5-24v-129q-39-11-61.5-43T366-846q0-47.5 33-80.75T480-960q48 0 81 33.25T594-846q0 35-23 67t-61 43v129q31 7 57 24t44 49l121-42v-4q0-47.5 33.25-80.75T846-694q47.5 0 80.75 33T960-580q0 48-33.25 81T846-466q-32 0-57-14t-39-39l-121 41q5 32-4.5 61.5T595-364l85 106q11-5 21.5-7.5t24.06-2.5Q774-268 807-235t33 81q0 48-33 81t-81 33q-48 0-81-33.25T612-154q0-20 5.5-36t15.5-31l-85-106q-32.13 17-68.56 17Q443-310 411-327l-84 107q10 15 15.5 30.5T348-154q0 47.5-33 80.75T234-40q-48 0-81-33Zm-38.96-453q22.96 0 38.46-15.54 15.5-15.53 15.5-38.5 0-22.96-15.54-38.46-15.53-15.5-38.5-15.5Q91-634 75.5-618.46 60-602.93 60-579.96 60-557 75.54-541.5q15.53 15.5 38.5 15.5ZM272.5-115.54q15.5-15.53 15.5-38.5 0-22.96-15.54-38.46-15.53-15.5-38.5-15.5-22.96 0-38.46 15.54-15.5 15.53-15.5 38.5 0 22.96 15.54 38.46 15.53 15.5 38.5 15.5 22.96 0 38.46-15.54Zm246-692q15.5-15.53 15.5-38.5 0-22.96-15.54-38.46-15.53-15.5-38.5-15.5-22.96 0-38.46 15.54-15.5 15.53-15.5 38.5 0 22.96 15.54 38.46 15.53 15.5 38.5 15.5 22.96 0 38.46-15.54ZM480.5-370q37.5 0 63.5-26.5t26-64q0-37.5-26.1-63.5T480-550q-37 0-63.5 26.1T390-460q0 37 26.5 63.5t64 26.5Zm284 254.46q15.5-15.53 15.5-38.5 0-22.96-15.54-38.46-15.53-15.5-38.5-15.5-22.96 0-38.46 15.54-15.5 15.53-15.5 38.5 0 22.96 15.54 38.46 15.53 15.5 38.5 15.5 22.96 0 38.46-15.54Zm120-426q15.5-15.53 15.5-38.5 0-22.96-15.54-38.46-15.53-15.5-38.5-15.5-22.96 0-38.46 15.54-15.5 15.53-15.5 38.5 0 22.96 15.54 38.46 15.53 15.5 38.5 15.5 22.96 0 38.46-15.54ZM480-846ZM114-580Zm366 120Zm366-120ZM234-154Zm492 0Z"/></svg>
+          <h3 data-i18n="f4.title">Beyond plain HTTP</h3>
+          <p data-i18n="f4.body">SSE time-to-first-token, WebSocket sessions, HAR and cURL import, baseline comparison, and trace-based bottleneck attribution.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- ── Footer CTA ─────────────────────────────────────────── -->
+  <footer class="footer">
+    <h2 class="footer-title" data-i18n="footer.title">Open source, MIT licensed</h2>
+    <p class="footer-sub" data-i18n="footer.sub">Star the repo, file an issue, or sponsor the work to keep Ramplio free and ad-free.</p>
+    <div class="footer-cta">
+      <a class="btn btn-primary" href="https://github.com/machiko/ramplio" rel="noopener noreferrer" data-i18n="footer.repo">View on GitHub</a>
+      <a class="btn btn-sponsor" href="https://github.com/sponsors/machiko" rel="noopener noreferrer">
+        <svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="m480-121-41-37q-105.77-97.12-174.88-167.56Q195-396 154-451.5T96.5-552Q80-597 80-643q0-90.15 60.5-150.58Q201-854 290-854q57 0 105.5 27t84.5 78q42-54 89-79.5T670-854q89 0 149.5 60.42Q880-733.15 880-643q0 46-16.5 91T806-451.5Q765-396 695.88-325.56 626.77-255.12 521-158l-41 37Zm0-79q101.24-93 166.62-159.5Q712-426 750.5-476t54-89.14q15.5-39.13 15.5-77.72 0-66.14-42-108.64T670.22-794q-51.52 0-95.37 31.5T504-674h-49q-26-56-69.85-88-43.85-32-95.37-32Q224-794 182-751.5t-42 108.82q0 38.68 15.5 78.18 15.5 39.5 54 90T314-358q66 66 166 158Zm0-297Z"/></svg>
+        <span data-i18n="footer.sponsor">Sponsor</span>
+      </a>
+    </div>
+    <p class="footer-note" data-i18n="footer.note">This page sets no cookies, runs no analytics and loads nothing from other sites.</p>
+  </footer>
+</body>
+</html>
