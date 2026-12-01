@@ -51,6 +51,25 @@ type mockController struct {
 	preflightErr     error
 	preflightStarted chan struct{}
 	preflightBlock   chan struct{}
+
+	scenarioCalls    int
+	historyCalls     int
+	historyReportIDs []string
+}
+
+func (m *mockController) DiscoverScenario() (dashboard.DiscoverScenarioFile, error) {
+	m.scenarioCalls++
+	return dashboard.DiscoverScenarioFile{Filename: "scenario.yaml", EnvNames: []string{}}, nil
+}
+
+func (m *mockController) History() (dashboard.HistoryList, error) {
+	m.historyCalls++
+	return dashboard.HistoryList{Runs: []dashboard.HistoryRun{}}, nil
+}
+
+func (m *mockController) WriteHistoryReport(id string, _ io.Writer) error {
+	m.historyReportIDs = append(m.historyReportIDs, id)
+	return fmt.Errorf("mock: %w", dashboard.ErrNotFound)
 }
 
 // Preflight 會被 HTTP handler 並行呼叫:紀錄加鎖;preflightStarted/preflightBlock

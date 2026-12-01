@@ -30,6 +30,7 @@ import (
 //   - dashcontrol_scenario.go  場景載入(轉換與 CLI 單一來源)
 //   - dashcontrol_baseline.go  基準比較的保存與查詢
 //   - dashcontrol_discover.go  容量探測生命週期
+//   - dashcontrol_history.go   探測轉情境檔、最近紀錄與歷史報告
 type dashController struct {
 	mu                   sync.RWMutex
 	state                dashboard.State
@@ -74,6 +75,8 @@ type dashController struct {
 	discoverProbeStart time.Time
 	discoverProbeDur   time.Duration
 	discoverProbeSeq   []int
+	// lastDiscover 是最後一次結束的探測(轉情境檔用);新的探測開始時清掉。
+	lastDiscover *discoverOutcome
 }
 
 func newDashController(httpCfg protocols.HTTPConfig, observeSrc observe.TraceSource) *dashController {

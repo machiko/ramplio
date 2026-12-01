@@ -337,3 +337,78 @@ func TestPreflightUI_RunDisabledWhilePreflightLoading(t *testing.T) {
 	assert.Contains(t, html, `:disabled="submitting || pf.url.loading || (quickNeedsConfirm && !form.allowWrite)"`)
 	assert.Contains(t, html, `:disabled="submitting || pf.discover.loading || !discoverForm.url || (discoverNeedsConfirm && !discoverForm.allowWrite)"`)
 }
+
+// discoverResultSection 取出探測結果頁的模板。
+func discoverResultSection(t *testing.T, html string) string {
+	t.Helper()
+	start := strings.Index(html, `v-else-if="view === 'discover-result'"`)
+	require.GreaterOrEqual(t, start, 0)
+	end := strings.Index(html[start:], `<div class="result-actions">`)
+	require.Greater(t, end, 0)
+	return html[start : start+end]
+}
+
+// 卡 G3 驗收 1、3:探測結果頁在完成、沒中斷、安全上限 > 0 時才有「下載情境檔」;
+// 下載經 apiFetch POST,用 blob 存成伺服器給的檔名;下載後顯示跟 CLI 相同的說明。
+func TestDiscoverScenarioUI_ButtonAndHint(t *testing.T) {
+	html := servedHTML(t)
+	section := discoverResultSection(t, html)
+	assert.Contains(t, section, `@click="downloadScenario"`)
+	assert.Contains(t, section, "下載情境檔")
+	assert.Contains(t, html, "discoverResult.safe_limit > 0 && !discoverResult.interrupted")
+
+	body := jsFunction(t, html, "downloadScenario")
+	for _, marker := range []string{
+		"apiFetch('/api/discover/scenario', { method: 'POST' })",
+		"new Blob([",
+		"a.download = data.filename",
+		"savedScenario.value = data",
+	} {
+		assert.Contains(t, body, marker)
+	}
+	for _, marker := range []string{
+		"savedScenario.ramp", "savedScenario.safe_limit", "savedScenario.hold",
+		"savedScenario.p99_ms", "savedScenario.error_rate_pct",
+		`v-for="name in savedScenario.env_names"`, "export {{ name }}=…",
+		"這些環境變數沒設時會送出空值",
+		"savedScenario.path_warning", "savedScenario.body_warning",
+		"ramplio run --scenario {{ savedScenario.filename }}",
+	} {
+		assert.Contains(t, section, marker)
+	}
+	assert.Contains(t, jsFunction(t, html, "startDiscover"), "savedScenario.value = null", "新的探測要清掉上次的說明")
+}
+
+// 卡 G3 驗收 4、5:首頁有「最近紀錄」,每次回首頁重新讀取;有報告的才有「開報告」。
+func TestHistoryUI_ListOnHome(t *testing.T) {
+	html := servedHTML(t)
+	home := html[strings.Index(html, `v-if="view === 'home'"`):strings.Index(html, `v-if="view === 'setup'"`)]
+	for _, marker := range []string{
+		"最近紀錄",
+		`v-for="r in historyRuns"`,
+		"這次啟動沒有開啟紀錄",
+		`v-if="r.has_report"`,
+		`@click="openHistoryReport(r.id)"`,
+		"{{ r.target }}",
+		"r.kind === 'discover' ? '探測' : '快速測試'",
+		"r.p95_ms", "r.rps", "r.error_rate_pct", "r.safe_limit",
+	} {
+		assert.Contains(t, home, marker)
+	}
+
+	load := jsFunction(t, html, "loadHistory")
+	assert.Contains(t, load, "apiFetch('/api/history')")
+	assert.Contains(t, load, "historyDisabled.value = ")
+	open := jsFunction(t, html, "openHistoryReport")
+	assert.Contains(t, open, "apiFetch('/api/history/report?id=' + encodeURIComponent(id))")
+	assert.Contains(t, open, "new Blob(")
+	assert.Contains(t, html, "watch(view, (v) => { if (v === 'home') loadHistory(); })")
+	assert.Contains(t, html, "loadHistory();", "首次載入也要讀")
+}
+
+// 卡 G3 驗收 8:目標字串一律用文字插值顯示,整份前端不用 v-html。
+func TestHistoryUI_NoVHTML(t *testing.T) {
+	html := servedHTML(t)
+	assert.NotContains(t, html, "v-html")
+	assert.NotContains(t, html, "innerHTML")
+}

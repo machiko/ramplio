@@ -1825,6 +1825,22 @@
     }
     .home-discover-link:hover { background: rgba(138,180,248,0.18); }
     .home-discover-link .material-symbols-outlined { font-size: 20px; }
+    /* 最近紀錄(卡 G3):目標一律用文字插值顯示 */
+    .history-box { width: 100%; max-width: 720px; margin: 24px auto 0; }
+    .history-empty { font-size: 13px; color: var(--text-muted, #9aa0a6); padding: 8px 0; }
+    .history-error { font-size: 12px; color: var(--red); padding: 4px 0; }
+    .history-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px;
+                   border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 13px; }
+    .history-time { font-family: var(--font-mono); white-space: nowrap; opacity: 0.8; }
+    .history-kind { white-space: nowrap; }
+    .history-target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                      font-family: var(--font-mono); }
+    .history-nums { font-family: var(--font-mono); white-space: nowrap; }
+    /* 探測結果轉情境檔(卡 G3):說明文字與 CLI --save-scenario 同一份 */
+    .scenario-save { margin: 16px 24px 0; padding: 12px 16px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; }
+    .scenario-notes { margin-top: 10px; font-size: 13px; line-height: 1.7; }
+    .scenario-notes code { font-family: var(--font-mono); }
+    .scenario-warn { color: var(--amber); }
 
     .back-btn {
       display: inline-flex;
@@ -1957,6 +1973,21 @@
     <button class="home-discover-link" @click="pickMode('generate')">
       <span class="material-symbols-outlined">edit_note</span> 進階：用精靈產生情境檔（變動參數、逐步設定）→
     </button>
+
+    <div class="history-box">
+      <div class="home-prompt">最近紀錄</div>
+      <div v-if="historyError" class="history-error">{{ historyError }}</div>
+      <div v-else-if="historyDisabled" class="history-empty">這次啟動沒有開啟紀錄（--no-history）</div>
+      <div v-else-if="!historyRuns.length" class="history-empty">還沒有紀錄，跑完一次快速測試或探測就會出現在這裡</div>
+      <div v-for="r in historyRuns" :key="r.id" class="history-row">
+        <span class="history-time">{{ fmtHistoryTime(r.created_at) }}</span>
+        <span class="history-kind">{{ r.kind === 'discover' ? '探測' : '快速測試' }}</span>
+        <span class="history-target" :title="r.target">{{ r.target }}</span>
+        <span v-if="r.kind === 'discover'" class="history-nums">安全上限 {{ r.safe_limit ?? '—' }} req/s</span>
+        <span v-else class="history-nums">p95 {{ fmt1(r.p95_ms) }}ms · {{ fmt1(r.rps) }} req/s · 錯誤率 {{ fmt2(r.error_rate_pct) }}%</span>
+        <button v-if="r.has_report" class="btn-report" @click="openHistoryReport(r.id)">開報告</button>
+      </div>
+    </div>
   </div>
 
   <!-- ── Setup View ─────────────────────────────────── -->
@@ -3209,6 +3240,25 @@
       </div>
     </div>
 
+    <!-- 存成情境檔(卡 G3):完成、沒中斷、安全上限 > 0 才顯示 -->
+    <div v-if="discoverResult && discoverResult.safe_limit > 0 && !discoverResult.interrupted" class="scenario-save">
+      <span v-if="scenarioError" class="report-error">{{ scenarioError }}</span>
+      <button class="btn-report" @click="downloadScenario">⬇&nbsp; 下載情境檔</button>
+      <span class="rerun-hint" style="color:inherit;opacity:0.75">存成可重跑、退步就 fail 的情境檔</span>
+      <div v-if="savedScenario" class="scenario-notes">
+        <div>✓ 已下載情境檔：<code>{{ savedScenario.filename }}</code></div>
+        <div>負載：{{ savedScenario.ramp }} 內爬升到每秒 {{ savedScenario.safe_limit }} 個請求，維持 {{ savedScenario.hold }}</div>
+        <div>門檻：p99 超過 {{ savedScenario.p99_ms }}ms 或錯誤率超過 {{ savedScenario.error_rate_pct.toFixed(0) }}% 就判定失敗（exit 1）</div>
+        <template v-if="savedScenario.env_names.length">
+          <div>憑證沒有存進檔案，執行前先設定（值是原本完整的 header／參數值，這裡不顯示；這些環境變數沒設時會送出空值）：</div>
+          <div v-for="name in savedScenario.env_names" :key="name"><code>export {{ name }}=…</code></div>
+        </template>
+        <div v-if="savedScenario.path_warning" class="scenario-warn">⚠ {{ savedScenario.path_warning }}</div>
+        <div v-if="savedScenario.body_warning" class="scenario-warn">⚠ {{ savedScenario.body_warning }}</div>
+        <div>重跑：<code>ramplio run --scenario {{ savedScenario.filename }}</code></div>
+      </div>
+    </div>
+
     <!-- Probe breakdown table -->
     <div class="step-table-wrap">
       <div class="step-table-title">探測詳情</div>
@@ -3778,6 +3828,7 @@ createApp({
           if (d.state === 'running' && view.value !== 'discover-live') {
             discoverProbes.value = [];
             discoverResult.value = null;
+            savedScenario.value = null; scenarioError.value = '';
             discoverCurrent.value = null;
             discoverProbeSeq.value = [];
             view.value = 'discover-live';
@@ -4072,6 +4123,7 @@ createApp({
     async function startDiscover() {
       if (guardUnreachable('discover')) return;
       submitting.value = true;
+      savedScenario.value = null; scenarioError.value = '';
       formError.value = '';
       try {
         const parsedHeaders = parseHeaderText(discoverForm.headersText);
@@ -4115,6 +4167,62 @@ createApp({
         reportError.value = err.message || '報告下載失敗';
       }
     }
+
+    // 探測結果轉情境檔:內容由伺服器用 CLI 同一段程式產生,瀏覽器存成檔案(伺服器不寫檔)。
+    const savedScenario = ref(null);
+    const scenarioError = ref('');
+    async function downloadScenario() {
+      scenarioError.value = '';
+      try {
+        const res = await apiFetch('/api/discover/scenario', { method: 'POST' });
+        if (!res.ok) { scenarioError.value = (await res.text()) || '情境檔產生失敗'; return; }
+        const data = await res.json();
+        const blob = new Blob([data.yaml], { type: 'text/yaml;charset=utf-8' });
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = href; a.download = data.filename; a.click();
+        URL.revokeObjectURL(href);
+        savedScenario.value = data;
+      } catch (err) {
+        scenarioError.value = err.message || '情境檔產生失敗';
+      }
+    }
+
+    // 最近紀錄:每次回首頁重新讀取;目標是存檔時就遮罩過的字串,只用文字插值顯示。
+    const historyRuns = ref([]);
+    const historyDisabled = ref(false);
+    const historyError = ref('');
+    async function loadHistory() {
+      try {
+        const res = await apiFetch('/api/history');
+        if (!res.ok) { historyError.value = (await res.text()) || '讀取紀錄失敗'; return; }
+        const data = await res.json();
+        historyDisabled.value = !!data.disabled;
+        historyRuns.value = data.runs || [];
+        historyError.value = '';
+      } catch (err) {
+        historyError.value = err.message || '讀取紀錄失敗';
+      }
+    }
+    async function openHistoryReport(id) {
+      historyError.value = '';
+      try {
+        const res = await apiFetch('/api/history/report?id=' + encodeURIComponent(id));
+        if (!res.ok) { historyError.value = (await res.text()) || '報告下載失敗'; return; }
+        const blob = new Blob([await res.blob()], { type: 'text/html;charset=utf-8' });
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = href; a.download = 'ramplio-report-' + id.replace(/\.json$/, '') + '.html'; a.click();
+        URL.revokeObjectURL(href);
+      } catch (err) {
+        historyError.value = err.message || '報告下載失敗';
+      }
+    }
+    function fmtHistoryTime(iso) {
+      const d = new Date(iso);
+      return isNaN(d) ? '' : d.toLocaleString();
+    }
+    watch(view, (v) => { if (v === 'home') loadHistory(); });
 
     async function stopTest() { await apiFetch('/api/stop', { method: 'POST' }); }
     function resetSetup() { view.value = 'home'; formError.value = ''; }
@@ -4239,7 +4347,7 @@ createApp({
     }
 
 
-    onMounted(async () => { await nextTick(); initCharts(); connect(); restoreBaselineStatus(); });
+    onMounted(async () => { await nextTick(); initCharts(); connect(); restoreBaselineStatus(); loadHistory(); });
     onUnmounted(() => { ws?.close(); rpsChart?.destroy(); latChart?.destroy(); });
 
     // Formatters
@@ -4488,6 +4596,8 @@ createApp({
 
     return {
       downloadReport, reportError, cmpTitle,
+      savedScenario, scenarioError, downloadScenario,
+      historyRuns, historyDisabled, historyError, loadHistory, openHistoryReport, fmtHistoryTime,
       view, setupMode, urlMode, submitting, uploadLoading, formError,
       form, finalResult, snap, scenarioInfo, fileInput,
       harInput, harDragging,

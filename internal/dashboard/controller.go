@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/machiko/ramplio/v3/internal/reporter"
 )
@@ -45,6 +46,10 @@ type RunRequest struct {
 // ErrInvalidRequest 標記使用者輸入錯誤(驗證失敗、寫入守門、無法解析):
 // handler 以 errors.Is 對應 400;其他錯誤(例如已在執行中)維持 409。
 var ErrInvalidRequest = errors.New("輸入有誤")
+
+// ErrNotFound 標記「要的東西不存在」(還沒探測過、沒有這筆紀錄或它沒有報告):
+// handler 以 errors.Is 對應 404。
+var ErrNotFound = errors.New("找不到")
 
 // TargetPreview 是 /api/parse-target 的解析結果。URL 與 Headers 是原始值,
 // 供前端帶入編輯(瀏覽器本來就持有這些值,端點受同源+token 保護);
@@ -169,8 +174,46 @@ type DiscoverResultSnap struct {
 	SafeLimit     int  `json:"safe_limit"`
 	BreakingPoint int  `json:"breaking_point"`
 	Exhausted     bool `json:"exhausted"`
+	// Interrupted 表示探測被中止,結果不完整(不能存成情境檔)。
+	Interrupted bool `json:"interrupted,omitempty"`
 	// Compare 是與上傳基準或同目標上一筆紀錄的比較(兩者都沒有時缺席)。
 	Compare *CompareSnap `json:"compare,omitempty"`
+}
+
+// DiscoverScenarioFile 是 /api/discover/scenario 的回應:跟 CLI --save-scenario
+// 逐字相同的情境檔內容與存檔說明。憑證已換成環境變數參照;只回變數名稱,
+// 不回 header 值或原始網址。PathWarning/BodyWarning 不適用時是空字串。
+type DiscoverScenarioFile struct {
+	Filename     string   `json:"filename"`
+	YAML         string   `json:"yaml"`
+	SafeLimit    int      `json:"safe_limit"`
+	Ramp         string   `json:"ramp"`
+	Hold         string   `json:"hold"`
+	P99Ms        int64    `json:"p99_ms"`
+	ErrorRatePct float64  `json:"error_rate_pct"`
+	EnvNames     []string `json:"env_names"`
+	PathWarning  string   `json:"path_warning"`
+	BodyWarning  string   `json:"body_warning"`
+}
+
+// HistoryList 是 /api/history 的回應。Disabled 表示這次啟動沒有開啟紀錄(--no-history)。
+type HistoryList struct {
+	Disabled bool         `json:"disabled"`
+	Runs     []HistoryRun `json:"runs"`
+}
+
+// HistoryRun 是一筆紀錄的摘要。ID 是紀錄檔的 basename;Target 是存檔時就遮罩過的目標。
+// 快速測試有 P95Ms/RPS/ErrorRatePct,探測有 SafeLimit;不適用的欄位缺席。
+type HistoryRun struct {
+	ID           string    `json:"id"`
+	CreatedAt    time.Time `json:"created_at"`
+	Kind         string    `json:"kind"`
+	Target       string    `json:"target"`
+	P95Ms        *float64  `json:"p95_ms,omitempty"`
+	RPS          *float64  `json:"rps,omitempty"`
+	ErrorRatePct *float64  `json:"error_rate_pct,omitempty"`
+	SafeLimit    *int      `json:"safe_limit,omitempty"`
+	HasReport    bool      `json:"has_report"`
 }
 
 // DiscoverCurrentSnap describes the probe currently in progress.
@@ -230,5 +273,13 @@ type Controller interface {
 	// DiscoverProgress returns accumulated probe results, the final result (non-nil when done),
 	// the currently running probe (non-nil while a probe is in progress), the planned probe
 	// sequence, and whether the controller is currently in discover mode.
+	// DiscoverScenario 把最後一次完成的探測轉成情境檔內容(不寫檔)。沒探測過回包住
+	// ErrNotFound 的錯誤;被中斷或安全上限為 0 等無法產生時回其他錯誤(訊息與 CLI 相同)。
+	DiscoverScenario() (DiscoverScenarioFile, error)
+	// History 列出紀錄目錄裡最新的幾筆(新的在前),無效的紀錄檔跳過。
+	History() (HistoryList, error)
+	// WriteHistoryReport 把 id(紀錄檔 basename)那筆的 HTML 報告寫到 w。只找
+	// history.List 列得出來的紀錄,不用 id 拼路徑;找不到或沒有報告回包住 ErrNotFound 的錯誤。
+	WriteHistoryReport(id string, w io.Writer) error
 	DiscoverProgress() (probes []DiscoverProbeSnap, result *DiscoverResultSnap, current *DiscoverCurrentSnap, probeSeq []int, active bool)
 }

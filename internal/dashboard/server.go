@@ -153,6 +153,10 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/baseline", s.guardOrigin(s.requireToken(s.handleBaseline)))
 	mux.HandleFunc("/api/parse-target", s.guardOrigin(s.requireToken(s.handleParseTarget)))
 	mux.HandleFunc("/api/preflight", s.guardOrigin(s.requireToken(s.handlePreflight)))
+	// 轉情境用 POST 是為了套上同源守門(回應含情境檔內容)。
+	mux.HandleFunc("/api/discover/scenario", s.guardOrigin(s.requireToken(s.handleDiscoverScenario)))
+	mux.HandleFunc("/api/history", s.requireToken(s.handleHistory))
+	mux.HandleFunc("/api/history/report", s.requireToken(s.handleHistoryReport))
 
 	// ReadHeaderTimeout guards against slowloris-style header stalls. Read/Write
 	// timeouts are deliberately omitted: /ws streams metrics on a long-lived
@@ -493,6 +497,68 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// handleDiscoverScenario 回最後一次探測的情境檔內容(伺服器不寫檔)。
+// 沒探測過 → 404;被中斷、安全上限 0 等無法產生 → 409(訊息與 CLI 相同)。
+func (s *Server) handleDiscoverScenario(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	file, err := s.ctrl.DiscoverScenario()
+	if err != nil {
+		status := http.StatusConflict
+		if errors.Is(err, ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	writeNoStoreJSON(w, file)
+}
+
+// handleHistory 列出最近紀錄(新的在前)。
+func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	list, err := s.ctrl.History()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeNoStoreJSON(w, list)
+}
+
+// handleHistoryReport 下載某筆紀錄的 HTML 報告;id 只用來比對紀錄清單,不拼路徑。
+func (s *Server) handleHistoryReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// 先寫進 buffer:產生失敗時還能回乾淨的錯誤(同 handleReport)。
+	var buf bytes.Buffer
+	if err := s.ctrl.WriteHistoryReport(r.URL.Query().Get("id"), &buf); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="ramplio-report.html"`)
+	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+func writeNoStoreJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 func toWSStepMetrics(steps []metrics.StepSummary) []StepMetric {
