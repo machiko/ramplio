@@ -304,50 +304,106 @@ func writeNewFile(path string, data []byte) error {
 	return nil
 }
 
-// saveScenarioFromProbe writes the scenario after a probe, or explains why not.
+// Refusals shared by the CLI and the dashboard, so both say the same thing.
 // Interrupted or zero-capacity probes are refused: a scenario built from them
 // would encode a load the service was never shown to handle.
-func saveScenarioFromProbe(w io.Writer, interrupted bool, opts discoverOptions, result discover.DiscoverResult) error {
+var (
+	errScenarioInterrupted = errors.New("探測被中斷，結果不完整，未產生情境檔")
+	errScenarioZeroLimit   = errors.New("探測的安全上限為 0（最低等級就沒通過），沒有可守的負載，未產生情境檔")
+)
+
+const (
+	plaintextBodyNote = "body 以明文存進檔案，commit 前請確認裡面沒有密碼或 token。"
+	literalPathWarn   = literalPathNote + "。"
+)
+
+// savedScenarioNotes is what to tell the user after a scenario was produced.
+// The CLI prints it and the dashboard returns it, so the wording has one source.
+type savedScenarioNotes struct {
+	SafeLimit    int
+	Ramp         string
+	Hold         string
+	P99Ms        int64
+	ErrorRatePct float64
+	// EnvNames are the variables to export; values are never included.
+	EnvNames []string
+	// PathWarning and BodyWarning are empty when they do not apply.
+	PathWarning string
+	BodyWarning string
+}
+
+func newSavedScenarioNotes(req protocols.Request, safeLimit int, tolerance time.Duration, envNames []string) savedScenarioNotes {
+	n := savedScenarioNotes{
+		SafeLimit:    safeLimit,
+		Ramp:         savedRampDuration,
+		Hold:         savedHoldDuration,
+		P99Ms:        tolerance.Milliseconds(),
+		ErrorRatePct: savedErrorRatePct,
+		EnvNames:     envNames,
+	}
+	if hasNonRootPath(req.URL) {
+		n.PathWarning = literalPathWarn
+	}
+	if len(req.Body) > 0 {
+		n.BodyWarning = plaintextBodyNote
+	}
+	return n
+}
+
+// scenarioFromProbe renders the scenario file for a finished probe, or
+// explains why there is nothing to save. It writes nothing to disk.
+func scenarioFromProbe(interrupted bool, req protocols.Request, safeLimit int, tolerance time.Duration) ([]byte, savedScenarioNotes, error) {
 	if interrupted {
-		return errors.New("探測被中斷，結果不完整，未產生情境檔")
+		return nil, savedScenarioNotes{}, errScenarioInterrupted
 	}
-	if result.SafeLimit <= 0 {
-		return errors.New("探測的安全上限為 0（最低等級就沒通過），沒有可守的負載，未產生情境檔")
+	if safeLimit <= 0 {
+		return nil, savedScenarioNotes{}, errScenarioZeroLimit
 	}
-	sc, envNames, err := buildSavedScenario(opts.Request, result.SafeLimit, opts.Tolerance)
+	sc, envNames, err := buildSavedScenario(req, safeLimit, tolerance)
 	if err != nil {
-		return err
+		return nil, savedScenarioNotes{}, err
 	}
 	data, err := renderSavedScenario(sc, envNames)
+	if err != nil {
+		return nil, savedScenarioNotes{}, err
+	}
+	return data, newSavedScenarioNotes(req, safeLimit, tolerance, envNames), nil
+}
+
+// saveScenarioFromProbe writes the scenario after a probe, or explains why not.
+func saveScenarioFromProbe(w io.Writer, interrupted bool, opts discoverOptions, result discover.DiscoverResult) error {
+	data, notes, err := scenarioFromProbe(interrupted, opts.Request, result.SafeLimit, opts.Tolerance)
 	if err != nil {
 		return err
 	}
 	if err := writeNewFile(opts.ScenarioFile, data); err != nil {
 		return err
 	}
-	printSavedScenario(w, opts, result.SafeLimit, envNames)
+	printSavedScenario(w, opts.ScenarioFile, notes)
 	return nil
 }
 
-func printSavedScenario(w io.Writer, opts discoverOptions, safeLimit int, envNames []string) {
-	fmt.Fprintf(w, "\n  ✓ 已存成情境檔：%s\n", opts.ScenarioFile)
-	fmt.Fprintf(w, "    負載：%s 內爬升到每秒 %d 個請求，維持 %s\n", savedRampDuration, safeLimit, savedHoldDuration)
-	fmt.Fprintf(w, "    門檻：p99 超過 %dms 或錯誤率超過 %.0f%% 就判定失敗（exit 1）\n",
-		opts.Tolerance.Milliseconds(), savedErrorRatePct)
-	if len(envNames) > 0 {
+func printSavedScenario(w io.Writer, path string, n savedScenarioNotes) {
+	fmt.Fprintf(w, "\n  ✓ 已存成情境檔：%s\n", path)
+	fmt.Fprintf(w, "    負載：%s 內爬升到每秒 %d 個請求，維持 %s\n", n.Ramp, n.SafeLimit, n.Hold)
+	fmt.Fprintf(w, "    門檻：p99 超過 %dms 或錯誤率超過 %.0f%% 就判定失敗（exit 1）\n", n.P99Ms, n.ErrorRatePct)
+	if len(n.EnvNames) > 0 {
 		fmt.Fprintln(w, "    憑證沒有存進檔案，執行前先設定（值是原本完整的 header／參數值，這裡不顯示；"+unsetEnvNote+"）：")
-		for _, name := range envNames {
+		for _, name := range n.EnvNames {
 			fmt.Fprintf(w, "      export %s=…\n", name)
 		}
 	}
-	if hasNonRootPath(opts.Request.URL) {
-		fmt.Fprintln(w, "    ⚠ "+literalPathNote+"。")
+	if n.PathWarning != "" {
+		fmt.Fprintln(w, "    ⚠ "+n.PathWarning)
 	}
-	if len(opts.Request.Body) > 0 {
-		fmt.Fprintln(w, "    ⚠ body 以明文存進檔案，commit 前請確認裡面沒有密碼或 token。")
+	if n.BodyWarning != "" {
+		fmt.Fprintln(w, "    ⚠ "+n.BodyWarning)
 	}
-	fmt.Fprintf(w, "    重跑：ramplio run --scenario %s\n", opts.ScenarioFile)
+	fmt.Fprintf(w, "    重跑：%s\n", rerunCommand(path))
 }
+
+// rerunCommand is the command that runs a saved scenario file.
+func rerunCommand(path string) string { return "ramplio run --scenario " + path }
 
 // hasNonRootPath reports whether the URL has a path beyond "/", which is saved
 // verbatim and may itself carry an ID or a secret.

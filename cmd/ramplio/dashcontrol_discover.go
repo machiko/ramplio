@@ -15,6 +15,15 @@ import (
 	"github.com/machiko/ramplio/v3/internal/protocols"
 )
 
+// discoverOutcome 是一次結束的探測:請求(含憑證,只留在記憶體)、容忍度與結果條件,
+// 供轉情境檔時用跟 CLI 相同的程式產生。
+type discoverOutcome struct {
+	req         protocols.Request
+	tolerance   time.Duration
+	safeLimit   int
+	interrupted bool
+}
+
 func (c *dashController) StartDiscover(req dashboard.DiscoverRequest) error {
 	if req.URL == "" {
 		return invalidf("url is required")
@@ -70,6 +79,7 @@ func (c *dashController) StartDiscover(req dashboard.DiscoverRequest) error {
 	c.discoverActive = true
 	c.discoverProbes = nil
 	c.discoverResult = nil
+	c.lastDiscover = nil
 	c.mu.Unlock()
 
 	go c.runDiscover(ctx, target, tol, maxRPS, pd)
@@ -123,15 +133,18 @@ func (c *dashController) runDiscover(ctx context.Context, target protocols.Reque
 		},
 	)
 
+	interrupted := ctx.Err() != nil
 	discResult := &dashboard.DiscoverResultSnap{
 		SafeLimit:     result.SafeLimit,
 		BreakingPoint: result.BreakingPoint,
 		Exhausted:     result.Exhausted,
+		Interrupted:   interrupted,
 	}
 	discResult.Compare = c.discoverCompare(ctx, target.URL, result)
 	c.mu.Lock()
 	c.state = dashboard.StateDone
 	c.discoverResult = discResult
+	c.lastDiscover = &discoverOutcome{req: target, tolerance: tol, safeLimit: result.SafeLimit, interrupted: interrupted}
 	c.mu.Unlock()
 }
 

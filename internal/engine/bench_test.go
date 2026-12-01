@@ -151,6 +151,15 @@ func (c *benchController) ParseTarget(_ string) (dashboard.TargetPreview, error)
 func (c *benchController) Preflight(_ context.Context, _ dashboard.PreflightRequest) (dashboard.PreflightReport, error) {
 	return dashboard.PreflightReport{}, nil
 }
+func (c *benchController) DiscoverScenario() (dashboard.DiscoverScenarioFile, error) {
+	return dashboard.DiscoverScenarioFile{}, nil
+}
+func (c *benchController) History() (dashboard.HistoryList, error) {
+	return dashboard.HistoryList{}, nil
+}
+func (c *benchController) WriteHistoryReport(_ string, _ io.Writer) error {
+	return fmt.Errorf("no report")
+}
 func (c *benchController) DiscoverProgress() ([]dashboard.DiscoverProbeSnap, *dashboard.DiscoverResultSnap, *dashboard.DiscoverCurrentSnap, []int, bool) {
 	return nil, nil, nil, nil, false
 }

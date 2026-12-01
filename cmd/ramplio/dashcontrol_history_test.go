@@ -1,8 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +21,7 @@ import (
 	"github.com/machiko/ramplio/v3/internal/discover"
 	"github.com/machiko/ramplio/v3/internal/history"
 	"github.com/machiko/ramplio/v3/internal/protocols"
+	"github.com/machiko/ramplio/v3/internal/reporter"
 )
 
 const dashHistoryWait = 30 * time.Second
@@ -296,4 +305,365 @@ func TestGuidedMask_ProfileURLMasked(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("guided 測試沒有送出任何請求")
+}
+
+// ── 卡 G3:探測結果轉情境、最近紀錄 ─────────────────────────────
+
+// dashScenarioProbe 是 GUI 與 CLI 共用的快速探測設定:一個 1.5s、5 rps 的等級。
+const (
+	dashScenarioTolerance = "2s"
+	dashScenarioMaxRPS    = 5
+	dashScenarioProbe     = "1500ms"
+)
+
+// runDashDiscover 用 GUI 控制器跑一次探測並等它結束。
+func runDashDiscover(t *testing.T, c *dashController, req dashboard.DiscoverRequest) {
+	t.Helper()
+	if req.Tolerance == "" {
+		req.Tolerance = dashScenarioTolerance
+	}
+	if req.MaxRPS == 0 {
+		req.MaxRPS = dashScenarioMaxRPS
+	}
+	if req.ProbeDuration == "" {
+		req.ProbeDuration = dashScenarioProbe
+	}
+	if err := c.StartDiscover(req); err != nil {
+		t.Fatalf("StartDiscover: %v", err)
+	}
+	waitDashDone(t, c, dashHistoryWait)
+}
+
+// postDashScenario 經真正的 dashboard 伺服器呼叫 POST /api/discover/scenario。
+func postDashScenario(t *testing.T, c *dashController) (int, string) {
+	t.Helper()
+	srv := dashboard.New(c, "127.0.0.1", 0, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := srv.Start(ctx); err != nil {
+		t.Fatalf("dashboard Start: %v", err)
+	}
+	base := "http://" + srv.Addr()
+	req, err := http.NewRequest(http.MethodPost, base+"/api/discover/scenario", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Origin", base)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+// 驗收 1:GUI 產出的情境檔跟 CLI 對同一個請求、安全上限與容忍度存出的檔案逐字相同。
+func TestDashScenario_MatchesCLIOutput(t *testing.T) {
+	target := okTarget(t)
+	url := target.URL + "/health?page=1"
+
+	path := filepath.Join(t.TempDir(), "cli.yaml")
+	out, err := execDiscover(t, "", "--url", url, "-H", "X-Env: staging",
+		"--tolerance", dashScenarioTolerance, "--max-rps", "5", "--probe-duration", dashScenarioProbe,
+		"--no-history", "--save-scenario", path)
+	if err != nil {
+		t.Fatalf("CLI discover: %v\n%s", err, out)
+	}
+	cliYAML, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("讀 CLI 情境檔: %v", err)
+	}
+
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	runDashDiscover(t, c, dashboard.DiscoverRequest{URL: url, Headers: map[string]string{"X-Env": "staging"}})
+	got, err := c.DiscoverScenario()
+	if err != nil {
+		t.Fatalf("DiscoverScenario: %v", err)
+	}
+	if got.YAML != string(cliYAML) {
+		t.Errorf("GUI 與 CLI 的情境檔不同\nGUI:\n%s\nCLI:\n%s", got.YAML, cliYAML)
+	}
+	if got.Filename != "scenario.yaml" {
+		t.Errorf("檔名應為 scenario.yaml,得到 %q", got.Filename)
+	}
+	if got.SafeLimit != 5 || got.Ramp != "30s" || got.Hold != "2m" || got.P99Ms != 2000 || got.ErrorRatePct != 1 {
+		t.Errorf("負載與門檻不符: %+v", got)
+	}
+	if got.PathWarning == "" || !strings.Contains(out, got.PathWarning) {
+		t.Errorf("路徑警告應與 CLI 相同: %q", got.PathWarning)
+	}
+	if got.BodyWarning != "" {
+		t.Errorf("沒有 body 不該有 body 警告: %q", got.BodyWarning)
+	}
+	if got.EnvNames == nil || len(got.EnvNames) != 0 {
+		t.Errorf("沒有憑證時 env_names 應為空陣列: %#v", got.EnvNames)
+	}
+}
+
+// 驗收 2:header 與 query 的憑證不出現在 YAML 或 API 回應,只列環境變數名稱。
+func TestDashScenario_NoSecretInYAMLOrResponse(t *testing.T) {
+	target := okTarget(t)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	runDashDiscover(t, c, dashboard.DiscoverRequest{
+		URL:     target.URL + "/api?token=QSECRET",
+		Headers: map[string]string{"Authorization": "Bearer SECRET"},
+		Body:    `{"a":1}`,
+		// body 讓方法變 POST,需要寫入確認
+		AllowWrite: true,
+	})
+
+	status, body := postDashScenario(t, c)
+	if status != http.StatusOK {
+		t.Fatalf("應回 200,得到 %d: %s", status, body)
+	}
+	for _, secret := range []string{"SECRET", "QSECRET"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("API 回應含憑證 %s: %s", secret, body)
+		}
+	}
+	got, err := c.DiscoverScenario()
+	if err != nil {
+		t.Fatalf("DiscoverScenario: %v", err)
+	}
+	if strings.Contains(got.YAML, "SECRET") {
+		t.Errorf("YAML 含憑證:\n%s", got.YAML)
+	}
+	want := []string{"RAMPLIO_H_AUTHORIZATION", "RAMPLIO_Q_TOKEN"}
+	if strings.Join(got.EnvNames, ",") != strings.Join(want, ",") {
+		t.Errorf("env_names 應為 %v,得到 %v", want, got.EnvNames)
+	}
+	if got.BodyWarning == "" {
+		t.Error("有 body 時應有明文警告")
+	}
+}
+
+// 驗收 3:探測被中斷 → 409,訊息跟 CLI 相同。
+func TestDashScenario_InterruptedIs409(t *testing.T) {
+	target := okTarget(t)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	if err := c.StartDiscover(dashboard.DiscoverRequest{URL: target.URL, Tolerance: "2s", MaxRPS: 5, ProbeDuration: "20s"}); err != nil {
+		t.Fatalf("StartDiscover: %v", err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	c.Stop()
+	waitDashDone(t, c, dashHistoryWait)
+
+	_, res, _, _, _ := c.DiscoverProgress()
+	if res == nil || !res.Interrupted {
+		t.Errorf("中斷的探測結果應標示 interrupted: %+v", res)
+	}
+	status, body := postDashScenario(t, c)
+	if status != http.StatusConflict {
+		t.Fatalf("應回 409,得到 %d: %s", status, body)
+	}
+	if strings.TrimSpace(body) != errScenarioInterrupted.Error() {
+		t.Errorf("訊息應與 CLI 相同,得到 %q", body)
+	}
+}
+
+// 驗收 3:安全上限 0 → 409,訊息跟 CLI 相同。
+func TestDashScenario_ZeroSafeLimitIs409(t *testing.T) {
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(failing.Close)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	runDashDiscover(t, c, dashboard.DiscoverRequest{URL: failing.URL})
+
+	status, body := postDashScenario(t, c)
+	if status != http.StatusConflict {
+		t.Fatalf("應回 409,得到 %d: %s", status, body)
+	}
+	if strings.TrimSpace(body) != errScenarioZeroLimit.Error() {
+		t.Errorf("訊息應與 CLI 相同,得到 %q", body)
+	}
+}
+
+// 驗收 3:還沒探測過 → 404。
+func TestDashScenario_NoDiscoverIs404(t *testing.T) {
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	status, body := postDashScenario(t, c)
+	if status != http.StatusNotFound {
+		t.Fatalf("應回 404,得到 %d: %s", status, body)
+	}
+}
+
+// historyFixture 依序存 n 筆紀錄(舊到新),偶數筆是快速測試(有報告)、奇數筆是探測。
+// 回傳每筆的 scenario,舊到新。
+func historyFixture(t *testing.T, dir string, n int) []string {
+	t.Helper()
+	var names []string
+	for i := 0; i < n; i++ {
+		name := fmt.Sprintf("https://t%02d.example/", i)
+		var rec history.Record
+		if i%2 == 0 {
+			rec = cliRunRecord(t, name, "k")
+			rec.CreatedAt = time.Now().UTC() // 真實紀錄一定有時間;共用的 JSON fixture 沒有
+			rep := reporter.Report{Total: int64(100 + i), RPS: float64(10 + i)}
+			rec.Report = &rep
+		} else {
+			b := baseline.FromDiscover(discover.DiscoverResult{SafeLimit: 10 * i, Exhausted: true}, name)
+			rec = history.Record{Baseline: b, Kind: history.KindDiscover, TargetKey: "d"}
+		}
+		saveRecord(t, dir, rec)
+		names = append(names, name)
+	}
+	return names
+}
+
+// 驗收 4:12 筆混合紀錄 → 最新 10 筆、新的在前、欄位正確。
+func TestHistoryList_NewestTenWithSummary(t *testing.T) {
+	dir := t.TempDir()
+	names := historyFixture(t, dir, 12)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	c.recordDir = dir
+
+	list, err := c.History()
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if list.Disabled {
+		t.Fatal("有紀錄目錄時不該是 disabled")
+	}
+	if len(list.Runs) != 10 {
+		t.Fatalf("應列 10 筆,得到 %d", len(list.Runs))
+	}
+	for i, r := range list.Runs {
+		idx := 11 - i // 新的在前
+		if r.Target != names[idx] {
+			t.Errorf("第 %d 筆目標應為 %s,得到 %s", i, names[idx], r.Target)
+		}
+		if r.ID == "" || strings.ContainsAny(r.ID, `/\`) {
+			t.Errorf("id 應為紀錄檔 basename: %q", r.ID)
+		}
+		if r.CreatedAt.IsZero() {
+			t.Errorf("第 %d 筆缺時間", i)
+		}
+		if idx%2 == 0 {
+			if r.Kind != "run" || !r.HasReport || r.P95Ms == nil || r.RPS == nil || r.ErrorRatePct == nil || r.SafeLimit != nil {
+				t.Errorf("快速測試欄位不符: %+v", r)
+			}
+		} else {
+			if r.Kind != "discover" || r.HasReport || r.SafeLimit == nil || *r.SafeLimit != 10*idx || r.P95Ms != nil {
+				t.Errorf("探測欄位不符: %+v", r)
+			}
+		}
+	}
+	raw, _ := json.Marshal(list)
+	if strings.Contains(string(raw), "target_key") || strings.Contains(string(raw), `"k"`) {
+		t.Errorf("回應不得含 target_key: %s", raw)
+	}
+}
+
+// 驗收 7:--no-history(recordDir 空)→ disabled。
+func TestHistoryList_DisabledWhenNoHistory(t *testing.T) {
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	list, err := c.History()
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if !list.Disabled || len(list.Runs) != 0 || list.Runs == nil {
+		t.Errorf("應 disabled 且 runs 為空陣列: %+v", list)
+	}
+}
+
+// 驗收 7:壞掉的紀錄檔跳過,其他筆照常列出。
+func TestHistoryList_SkipsInvalidRecords(t *testing.T) {
+	dir := t.TempDir()
+	historyFixture(t, dir, 3)
+	bad := filepath.Join(dir, history.RecordsSubdir, "29991231T235959.000Z-00.json")
+	if err := os.WriteFile(bad, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	c.recordDir = dir
+	list, err := c.History()
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(list.Runs) != 3 {
+		t.Errorf("應略過壞檔、列出 3 筆,得到 %d", len(list.Runs))
+	}
+}
+
+// 驗收 5:開報告的 HTML 跟 reporter.WriteHTMLFromReport 對該筆的輸出相同。
+func TestHistoryReport_MatchesRecord(t *testing.T) {
+	dir := t.TempDir()
+	historyFixture(t, dir, 3)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	c.recordDir = dir
+	entries := listRecords(t, dir)
+	e := entries[0] // 最新一筆(第 3 筆,快速測試)
+	if e.Record.Report == nil {
+		t.Fatal("fixture 最新一筆應有報告")
+	}
+
+	var got, want bytes.Buffer
+	if err := c.WriteHistoryReport(filepath.Base(e.Path), &got); err != nil {
+		t.Fatalf("WriteHistoryReport: %v", err)
+	}
+	if err := reporter.WriteHTMLFromReport(&want, *e.Record.Report); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != want.String() {
+		t.Error("報告 HTML 與 CLI report 的輸出不同")
+	}
+}
+
+// 驗收 6:路徑穿越、不存在、探測紀錄 → ErrNotFound(404),不讀 runs/ 以外的檔案。
+func TestHistoryReport_RejectsTraversalAndUnknown(t *testing.T) {
+	dir := t.TempDir()
+	historyFixture(t, dir, 2)
+	const decoyMarker = "DECOY-OUTSIDE-RUNS"
+	decoy := cliRunRecord(t, decoyMarker, "k")
+	decoyRep := reporter.Report{Total: 1}
+	decoyRep.Verdict.Verdict = decoyMarker
+	decoy.Report = &decoyRep
+	raw, _ := json.Marshal(decoy)
+	decoyPath := filepath.Join(dir, "decoy.json")
+	if err := os.WriteFile(decoyPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	c.recordDir = dir
+	var discoverID string
+	for _, e := range listRecords(t, dir) {
+		if e.Record.Kind == history.KindDiscover {
+			discoverID = filepath.Base(e.Path)
+		}
+	}
+	for _, id := range []string{"", "../decoy.json", decoyPath, "runs/x.json", `..\decoy.json`, "nope.json", discoverID} {
+		var buf bytes.Buffer
+		err := c.WriteHistoryReport(id, &buf)
+		if !errors.Is(err, dashboard.ErrNotFound) {
+			t.Errorf("id %q 應回 ErrNotFound,得到 %v", id, err)
+		}
+		if strings.Contains(buf.String(), decoyMarker) || buf.Len() > 0 {
+			t.Errorf("id %q 不該輸出任何內容", id)
+		}
+	}
+}
+
+// 審查 M2:新的探測一開始就清掉上一次的結果,進行中呼叫轉情境回 ErrNotFound(404)。
+func TestDashScenario_ClearedWhenNewDiscoverStarts(t *testing.T) {
+	target := okTarget(t)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	runDashDiscover(t, c, dashboard.DiscoverRequest{URL: target.URL})
+	if _, err := c.DiscoverScenario(); err != nil {
+		t.Fatalf("第一次探測完成後應能轉情境: %v", err)
+	}
+
+	if err := c.StartDiscover(dashboard.DiscoverRequest{URL: target.URL, Tolerance: "2s", MaxRPS: 5, ProbeDuration: "20s"}); err != nil {
+		t.Fatalf("第二次 StartDiscover: %v", err)
+	}
+	t.Cleanup(func() { c.Stop(); waitDashDone(t, c, dashHistoryWait) })
+
+	if _, err := c.DiscoverScenario(); !errors.Is(err, dashboard.ErrNotFound) {
+		t.Errorf("新探測進行中應回 ErrNotFound,得到 %v", err)
+	}
+	if status, body := postDashScenario(t, c); status != http.StatusNotFound {
+		t.Errorf("新探測進行中應回 404,得到 %d: %.80s", status, body)
+	}
 }
