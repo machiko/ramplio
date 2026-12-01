@@ -1610,21 +1610,22 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 60px 24px;
-      min-height: 100vh;
+      padding: 24px 24px;
+      /* 扣掉 56px 的頂部標題列,空白首頁才不會出現捲軸(卡 H1) */
+      min-height: calc(100vh - 56px);
       text-align: center;
     }
-    .home-hero { margin-bottom: 40px; }
+    .home-hero { margin-bottom: 20px; }
     .home-logo-mark {
-      display: block; margin: 0 auto 18px;
+      display: block; margin: 0 auto 12px;
       filter: drop-shadow(0 0 12px rgba(255,45,117,.4)) drop-shadow(0 0 7px rgba(255,158,44,.35));
     }
     .home-title {
-      font-size: 40px;
+      font-size: 38px;
       font-weight: 500;
       letter-spacing: -1px;
       color: var(--text);
-      margin-bottom: 8px;
+      margin-bottom: 4px;
     }
     .home-tagline {
       font-size: 15px;
@@ -1635,12 +1636,12 @@
     .home-input-box {
       width: 100%;
       max-width: 720px;
-      margin: 0 auto 28px;
+      margin: 0 auto 14px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 8px;
     }
-    .home-input-row { display: flex; gap: 10px; align-items: stretch; }
+    .home-input-row { display: flex; gap: 10px; align-items: flex-start; }
     .home-input,
     .req-textarea {
       flex: 1;
@@ -1654,10 +1655,14 @@
       outline: none;
       resize: vertical;
     }
+    /* 首頁輸入框預設 1 行,由 autoGrowHomeInput 隨內容長高到 140px(卡 H1) */
+    .home-input { resize: none; overflow-y: hidden; line-height: 1.5; }
+    .home-input-hint { font-size: 12px; color: var(--muted); text-align: left; }
     .home-input:focus,
     .req-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
     .btn-parse {
       min-width: 88px;
+      height: 41px;
       background: var(--accent);
       color: #202124;
       border: none;
@@ -1710,6 +1715,9 @@
     }
     .write-confirm label { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; color: var(--text); cursor: pointer; }
     .target-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    /* 預覽卡兩顆開跑按鈕外觀等重,各附一行白話說明(卡 H1) */
+    .launch-option { display: flex; flex-direction: column; gap: 4px; }
+    .launch-desc { font-size: 12px; color: var(--muted); text-align: center; }
     .btn-run.btn-secondary { background: var(--elevated); color: var(--text); border: 1px solid var(--border); }
     .carried-req { margin: -6px 0 14px; display: flex; flex-direction: column; gap: 4px; }
     /* 預檢面板(卡 G2b):綠＝通過、黃＝連得上但沒回應、紅＝連不上 */
@@ -1746,96 +1754,58 @@
       letter-spacing: .02em;
       margin-bottom: 20px;
     }
-    .home-cards {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 20px;
+    /* 「帶我設定」橫幅:PM 的主要路徑,獨立一條(卡 H1) */
+    .home-guided-banner {
       width: 100%;
-      max-width: 940px;
-      margin-bottom: 36px;
-    }
-    .home-card {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
+      max-width: 720px;
+      margin: 0 auto 10px;
+      padding: 10px 16px;
       text-align: left;
-      padding: 26px 24px;
-      border: 1px solid transparent;
-      border-radius: var(--radius-lg);
-      background: var(--card);
-      box-shadow: var(--shadow-1);
-      cursor: pointer;
-      transition: box-shadow .25s var(--ease), transform .25s var(--ease), border-color .25s var(--ease);
-      position: relative;
-    }
-    .home-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-3); border-color: var(--accent); }
-    .home-card--primary {
-      border-color: var(--accent);
-      background: rgba(138,180,248,0.08);
-      box-shadow: var(--shadow-2);
-    }
-    .home-card--primary:hover { box-shadow: var(--shadow-3); }
-    .home-card-icon {
-      width: 52px; height: 52px;
-      border-radius: 50%;
-      display: flex; align-items: center; justify-content: center;
-      margin-bottom: 18px;
-    }
-    .home-card-icon .material-symbols-outlined { font-size: 26px; }
-    .home-card-icon.ic-violet  { background: rgba(123,47,247,.16); color: #b794f6; }
-    .home-card-icon.ic-magenta { background: rgba(255,45,117,.16); color: #ff7ba8; }
-    .home-card-icon.ic-amber   { background: rgba(255,158,44,.16); color: #ffc06b; }
-    .home-card-title {
-      font-size: 17px;
-      font-weight: 500;
+      font-size: 14px;
       color: var(--text);
-      margin-bottom: 8px;
+      background: rgba(138,180,248,0.08);
+      border: 1px solid rgba(138,180,248,0.25);
+      border-radius: var(--radius);
+      cursor: pointer;
+      transition: background 0.2s var(--ease), border-color 0.2s var(--ease);
     }
-    .home-card-desc {
-      font-size: 13px;
-      color: var(--muted);
-      line-height: 1.6;
-    }
-    .home-card-badge {
-      position: absolute;
-      top: -8px;
-      right: -8px;
-      background: var(--accent);
-      color: #202124;
-      padding: 4px 12px;
-      border-radius: var(--radius-pill);
-      font-size: 11px;
-      font-weight: 500;
-      letter-spacing: 0.5px;
-      box-shadow: var(--shadow-1);
-    }
+    .home-guided-banner:hover { background: rgba(138,180,248,0.14); border-color: var(--accent); }
+    .home-guided-banner strong { color: var(--accent); font-weight: 500; }
+    .home-advanced-links { display: flex; flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 10px; }
     .home-discover-link {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      font-size: 14px;
+      gap: 6px;
+      font-size: 13px;
       font-weight: 500;
       color: var(--accent);
       background: rgba(138,180,248,0.10);
       border: none;
-      padding: 10px 20px;
+      padding: 6px 14px;
       border-radius: var(--radius-pill);
       cursor: pointer;
       transition: background 0.2s var(--ease);
     }
     .home-discover-link:hover { background: rgba(138,180,248,0.18); }
-    .home-discover-link .material-symbols-outlined { font-size: 20px; }
+    .home-discover-link .material-symbols-outlined { font-size: 18px; }
     /* 最近紀錄(卡 G3):目標一律用文字插值顯示 */
-    .history-box { width: 100%; max-width: 720px; margin: 24px auto 0; }
+    .history-box { width: 100%; max-width: 720px; margin: 16px auto 0; }
+    .history-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
+    .history-head .home-prompt { margin-bottom: 0; }
+    .history-toggle { background: none; border: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 2px 0; }
     .history-empty { font-size: 13px; color: var(--text-muted, #9aa0a6); padding: 8px 0; }
     .history-error { font-size: 12px; color: var(--red); padding: 4px 0; }
-    .history-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px;
+    /* 兩行:目標網址獨占第一行剩餘寬度,數字在第二行,按鈕跨兩行靠右 */
+    .history-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto;
+                   grid-template-areas: "time kind target action" ". . nums action";
+                   column-gap: 12px; row-gap: 2px; align-items: center; text-align: left; padding: 8px 12px;
                    border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 13px; }
-    .history-time { font-family: var(--font-mono); white-space: nowrap; opacity: 0.8; }
-    .history-kind { white-space: nowrap; }
-    .history-target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    .history-time { grid-area: time; font-family: var(--font-mono); white-space: nowrap; opacity: 0.8; }
+    .history-kind { grid-area: kind; white-space: nowrap; }
+    .history-target { grid-area: target; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                       font-family: var(--font-mono); }
-    .history-nums { font-family: var(--font-mono); white-space: nowrap; }
+    .history-nums { grid-area: nums; font-family: var(--font-mono); white-space: nowrap; font-size: 12px; opacity: 0.75; }
+    .history-row .btn-report { grid-area: action; margin-right: 0; }
     /* 探測結果轉情境檔(卡 G3):說明文字與 CLI --save-scenario 同一份 */
     .scenario-save { margin: 16px 24px 0; padding: 12px 16px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; }
     .scenario-notes { margin-top: 10px; font-size: 13px; line-height: 1.7; }
@@ -1897,7 +1867,7 @@
   <!-- ── Home View ───────────────────────────────── -->
   <div v-if="view === 'home'" class="home-view">
     <div class="home-hero">
-      <svg class="home-logo-mark" width="60" height="60" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <svg class="home-logo-mark" width="56" height="56" viewBox="0 0 32 32" fill="none" aria-hidden="true">
         <path d="M6 27 L10.5 27 L14.5 18 L10 18 Z" fill="#7b2ff7"/>
         <path d="M13 27 L17.5 27 L21.5 12 L17 12 Z" fill="#ff2d75"/>
         <path d="M20 27 L24.5 27 L28.5 6 L24 6 Z" fill="#ff9e2c"/>
@@ -1908,12 +1878,14 @@
     <!-- 單一輸入框:貼網址或整段 curl(卡 G2a) -->
     <div class="home-input-box">
       <div class="home-input-row">
-        <textarea v-model="homeInput" class="home-input" rows="3" spellcheck="false" autocomplete="off"
+        <textarea v-model="homeInput" class="home-input" rows="1" ref="homeInputEl" spellcheck="false" autocomplete="off"
+                  @keydown.enter="onHomeInputEnter"
                   placeholder="貼上網址，或 DevTools「Copy as cURL」的整段 curl"></textarea>
         <button class="btn-parse" @click="parseHomeInput" :disabled="parsing || !homeInput.trim()">
-          {{ parsing ? '解析中…' : '解析' }}
+          {{ parsing ? '解析中…' : '下一步' }}
         </button>
       </div>
+      <div class="home-input-hint">貼網址或 curl，GET 會先送 1 個預檢請求，再選擇測試方式</div>
       <div v-if="parseError" class="error-msg">{{ parseError }}</div>
       <div v-if="target.parsed" class="target-card">
         <div class="target-line"><span class="target-method">{{ target.method }}</span>{{ target.display_url }}</div>
@@ -1943,39 +1915,34 @@
         <preflight-panel :state="pf.home" :can-run="canPreflight('home')" :hint="preflightHint('home')"
                          @run="runPreflight('home')"></preflight-panel>
         <div class="target-actions">
-          <button class="btn-run" @click="launchFromHome('url')" :disabled="!canLaunchFromHome">⚡ 快速測試</button>
-          <button class="btn-run btn-secondary" @click="launchFromHome('discover')" :disabled="!canLaunchFromHome">📈 探測容量上限</button>
+          <div class="launch-option">
+            <button class="btn-run" @click="launchFromHome('url')" :disabled="!canLaunchFromHome">⚡ 快速測試</button>
+            <div class="launch-desc">固定人數跑 30 秒，看穩不穩</div>
+          </div>
+          <div class="launch-option">
+            <button class="btn-run" @click="launchFromHome('discover')" :disabled="!canLaunchFromHome">📈 探測容量上限</button>
+            <div class="launch-desc">逐步加壓，找出最多撐幾人</div>
+          </div>
         </div>
       </div>
     </div>
-    <div class="home-prompt">其他方式</div>
-    <div class="home-cards">
-      <div class="home-card home-card--primary" @click="pickMode('discover')">
-        <div class="home-card-icon ic-violet"><span class="material-symbols-outlined">trending_up</span></div>
-        <div class="home-card-title">探測容量上限</div>
-        <div class="home-card-desc">給網址，自動找出能撐多少人。不需要懂技術細節。</div>
-        <div class="home-card-badge">推薦</div>
-      </div>
-      <div class="home-card" @click="pickMode('guided')">
-        <div class="home-card-icon ic-magenta"><span class="material-symbols-outlined">auto_awesome</span></div>
-        <div class="home-card-title">帶我設定</div>
-        <div class="home-card-desc">回答幾個問題，我幫你設定測試。不需要了解技術細節。</div>
-      </div>
-      <div class="home-card" @click="pickMode('url')">
-        <div class="home-card-icon ic-amber"><span class="material-symbols-outlined">bolt</span></div>
-        <div class="home-card-title">快速測試</div>
-        <div class="home-card-desc">直接輸入 URL，自訂並發數與測試時間。</div>
-      </div>
+    <button class="home-guided-banner" @click="pickMode('guided')">
+      不知道怎麼設定？<strong>帶我設定</strong>：回答幾個問題，自動配好測試 →
+    </button>
+    <div class="home-advanced-links">
+      <button class="home-discover-link" @click="pickMode('scenario')">
+        <span class="material-symbols-outlined">upload_file</span> 進階：上傳 HAR／YAML 情境（多步驟、登入）
+      </button>
+      <button class="home-discover-link" @click="pickMode('generate')">
+        <span class="material-symbols-outlined">edit_note</span> 進階：用精靈產生情境檔（變動參數）
+      </button>
     </div>
-    <button class="home-discover-link" @click="pickMode('scenario')">
-      <span class="material-symbols-outlined">upload_file</span> 進階：上傳 HAR 或 YAML 情境（多步驟、登入流程）→
-    </button>
-    <button class="home-discover-link" @click="pickMode('generate')">
-      <span class="material-symbols-outlined">edit_note</span> 進階：用精靈產生情境檔（變動參數、逐步設定）→
-    </button>
 
     <div class="history-box">
-      <div class="home-prompt">最近紀錄</div>
+      <div class="history-head">
+        <div class="home-prompt">最近紀錄</div>
+        <button v-if="historyAll.length > HISTORY_COLLAPSED" class="history-toggle" @click="historyExpanded = !historyExpanded">{{ historyExpanded ? '收合' : '顯示全部 (' + historyAll.length + ')' }}</button>
+      </div>
       <div v-if="historyError" class="history-error">{{ historyError }}</div>
       <div v-else-if="historyDisabled" class="history-empty">這次啟動沒有開啟紀錄（--no-history）</div>
       <div v-else-if="!historyRuns.length" class="history-empty">還沒有紀錄，跑完一次壓測或探測就會出現在這裡</div>
@@ -3499,6 +3466,29 @@ createApp({
     watch(() => [discoverForm.url, discoverForm.method], () => { discoverForm.allowWrite = false; });
     watch(() => [guided.url, guided.method, guided.scenario_kind], () => { guided.allowWrite = false; });
 
+    // 首頁輸入框(卡 H1):預設 1 行,隨內容長高到上限,超過時框內捲動;Enter 等於按「下一步」
+    const HOME_INPUT_MAX_HEIGHT = 140;
+    const homeInputEl = ref(null);
+    function autoGrowHomeInput() {
+      const el = homeInputEl.value;
+      if (!el) return;
+      el.style.height = 'auto';
+      el.style.height = Math.min(el.scrollHeight, HOME_INPUT_MAX_HEIGHT) + 'px';
+      el.style.overflowY = el.scrollHeight > HOME_INPUT_MAX_HEIGHT ? 'auto' : 'hidden';
+    }
+    // 程式清空(解析成功)時也要縮回 1 行,所以看 homeInput 而不是只聽 input 事件
+    watch(homeInput, () => nextTick(autoGrowHomeInput));
+    // 首頁用 v-if,離開再回來 textarea 會重建成 1 行;回首頁與首次掛載時都要重算(審查 M1)
+    watch(view, (v) => { if (v === 'home') nextTick(autoGrowHomeInput); });
+    onMounted(autoGrowHomeInput);
+    function onHomeInputEnter(e) {
+      // Shift+Enter 換行;輸入法組字中(Safari 以 keyCode 229 表示)按 Enter 是選字,都放行
+      if (e.shiftKey || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      if (parsing.value || !homeInput.value.trim()) return;
+      parseHomeInput();
+    }
+
     async function parseHomeInput() {
       parsing.value = true;
       parseError.value = '';
@@ -4189,18 +4179,26 @@ createApp({
     }
 
     // 最近紀錄:每次回首頁重新讀取;目標是存檔時就遮罩過的字串,只用文字插值顯示。
-    const historyRuns = ref([]);
+    // 首頁一屏(卡 H1):預設顯示 3 筆,「顯示全部」展開到最多 10 筆(伺服器也只回 10 筆)
+    const HISTORY_COLLAPSED = 3;
+    const HISTORY_MAX = 10;
+    const historyAll = ref([]);
+    const historyExpanded = ref(false);
+    const historyRuns = computed(() =>
+      historyExpanded.value ? historyAll.value : historyAll.value.slice(0, HISTORY_COLLAPSED));
     const historyDisabled = ref(false);
     const historyError = ref('');
     async function loadHistory() {
       try {
         const res = await apiFetch('/api/history');
-        if (!res.ok) { historyError.value = (await res.text()) || '讀取紀錄失敗'; return; }
+        if (!res.ok) { historyAll.value = []; historyError.value = (await res.text()) || '讀取紀錄失敗'; return; }
         const data = await res.json();
         historyDisabled.value = !!data.disabled;
-        historyRuns.value = data.runs || [];
+        historyAll.value = (data.runs || []).slice(0, HISTORY_MAX);
         historyError.value = '';
       } catch (err) {
+        // 讀取失敗時清掉舊清單,「顯示全部 (N)」才不會依舊資料顯示(審查 L3)
+        historyAll.value = [];
         historyError.value = err.message || '讀取紀錄失敗';
       }
     }
@@ -4597,7 +4595,8 @@ createApp({
     return {
       downloadReport, reportError, cmpTitle,
       savedScenario, scenarioError, downloadScenario,
-      historyRuns, historyDisabled, historyError, loadHistory, openHistoryReport, fmtHistoryTime,
+      historyRuns, historyAll, historyExpanded, HISTORY_COLLAPSED,
+      historyDisabled, historyError, loadHistory, openHistoryReport, fmtHistoryTime,
       view, setupMode, urlMode, submitting, uploadLoading, formError,
       form, finalResult, snap, scenarioInfo, fileInput,
       harInput, harDragging,
@@ -4621,7 +4620,7 @@ createApp({
       obsMs, obsConclusion, obsRest,
       baselineInfo, baselineInput, triggerBaselineInput, handleBaselineFileChange, clearBaseline,
       cmpWord, cmpConclusion,
-      HTTP_METHODS, homeInput, parsing, parseError, target, targetHeaderError,
+      HTTP_METHODS, homeInput, homeInputEl, onHomeInputEnter, parsing, parseError, target, targetHeaderError,
       homeNeedsConfirm, canLaunchFromHome, quickNeedsConfirm, discoverNeedsConfirm,
       guidedMethod, guidedNeedsConfirm,
       parseHomeInput, launchFromHome, clearCarried, maskedHeaderList, byteLength,

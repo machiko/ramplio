@@ -223,7 +223,7 @@ ramplio run --scenario scenario.yaml
 ### Generate a scenario in the dashboard
 
 The same wizard lives in the web dashboard: start `ramplio run --dashboard`,
-pick **進階：用精靈產生情境檔** on the home screen, and fill in the form. You
+pick **進階：用精靈產生情境檔（變動參數）** on the home screen, and fill in the form. You
 can download the generated `scenario.yaml` + `data.csv`, or press **直接開跑**
 to load them straight into memory and run — the data file never needs to touch
 the server's disk, so this also works against a remote dashboard.
@@ -286,11 +286,17 @@ the dashboard page itself (same-origin); scripts should set a token and send
 `Authorization: Bearer <token>`.
 
 **Paste a URL or a curl to start.** The box at the top of the home page takes
-a URL or a whole curl command (DevTools "Copy as cURL"). Press 解析 (Parse) to
-see the method, the masked URL, header names (values shown as `***`) and the
+a URL or a whole curl command (DevTools "Copy as cURL"). It starts as a single
+line and grows with what you paste (up to 140px, then it scrolls). Press 下一步
+(Next) — or Enter; Shift+Enter adds a line break — to see the method, the masked URL, header names (values shown as `***`) and the
 body size; you can expand the editor to change the method, headers and body.
-Then pick 快速測試 (quick test) or 探測容量上限 (capacity discovery); the
-request is carried into that setup page. Requests that may change data — any
+Then pick 快速測試 (quick test: a fixed number of users for 30 seconds) or
+探測容量上限 (capacity discovery: ramps up load to find the limit); the two
+buttons look the same on purpose, and the request is carried into that setup
+page. These two buttons are the only way into quick test and discovery from the
+home page. Below the box are a 帶我設定 (guide me) banner and one row of two
+advanced buttons: upload a HAR／YAML scenario, and generate a scenario with the
+wizard. The whole idle home page fits on one screen. Requests that may change data — any
 method other than GET/HEAD/OPTIONS, or a method-override header such as
 `X-HTTP-Method-Override` — need the confirmation box ticked before either
 button works. The server enforces the same rule: `/api/run` and
@@ -341,8 +347,10 @@ rerun command `ramplio run --scenario scenario.yaml`. Nothing is written on the
 server. `POST /api/discover/scenario` returns 404 before any discovery and 409,
 with the CLI's message, when the probe was stopped or the safe limit is 0.
 
-**Recent runs on the home page.** 最近紀錄 (recent runs) lists the newest 10
-records from the same `.ramplio/runs/` directory the CLI uses, newest first:
+**Recent runs on the home page.** 最近紀錄 (recent runs) shows the newest 3
+records; with 4 or more, a 顯示全部 (N) (show all) toggle expands the list in
+place to the newest 10 (收合 collapses it again). The records come from the
+same `.ramplio/runs/` directory the CLI uses, newest first:
 time, kind (壓測 load test — any `run`, including `run --scenario` — or
 探測 discovery), the target (masked when saved), and the numbers — p95, RPS and
 error rate for a load test, the safe limit for a discovery. Load-test records
