@@ -81,7 +81,7 @@ func tagURLs(tagName, attrs string) []string {
 		switch {
 		case srcsetAttrs[name]:
 			urls = append(urls, srcsetURLs(value)...)
-		case urlAttrs[name] && !(name == "href" && navigationTags[tagName]):
+		case urlAttrs[name] && (name != "href" || !navigationTags[tagName]):
 			urls = append(urls, value)
 		case name == "content" && tagName == "meta" && isRefresh:
 			if m := refreshURLRe.FindStringSubmatch(value); m != nil {
