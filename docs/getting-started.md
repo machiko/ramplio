@@ -329,6 +329,30 @@ The parameters live only in the browser tab: after a reload the button is
 replaced by a hint to paste the request again. 回首頁 (back to home) replaces
 the old Run Again / 重新探測 buttons.
 
+**Save a discovery as a scenario.** When a discovery finishes without being
+stopped and its safe limit is above 0, the result page has 下載情境檔
+(download scenario). It downloads `scenario.yaml` with exactly the same content
+`ramplio discover --save-scenario` would write for the same request, safe limit
+and tolerance: credential headers and query values become
+`{{env "RAMPLIO_H_…"}}` / `{{env "RAMPLIO_Q_…"}}`. The page then shows the same
+notes as the CLI — the load and thresholds, the variable names to `export`
+(never their values), the literal-path and plaintext-body warnings — and the
+rerun command `ramplio run --scenario scenario.yaml`. Nothing is written on the
+server. `POST /api/discover/scenario` returns 404 before any discovery and 409,
+with the CLI's message, when the probe was stopped or the safe limit is 0.
+
+**Recent runs on the home page.** 最近紀錄 (recent runs) lists the newest 10
+records from the same `.ramplio/runs/` directory the CLI uses, newest first:
+time, kind (quick test or discovery), the target (masked when saved), and the
+numbers — p95, RPS and error rate for a quick test, the safe limit for a
+discovery. Quick-test records have 開報告 (open report), which downloads the
+same HTML that `ramplio report` produces for that record; discovery records
+have no report. The list reloads every time you return to the home page.
+Invalid record files are skipped. Started with `--no-history`, the list says
+recording is off for this session. `/api/history` and `/api/history/report`
+require the token when one is set, and the report endpoint only serves records
+that the record list itself returns — an `id` is never used to build a path.
+
 The dashboard shows RPS, latency percentiles (p50/p90/p99), error rate, and
 active VU count as time-series charts. No extra software required — it is served
 directly by the Ramplio binary.
