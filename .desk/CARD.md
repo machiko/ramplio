@@ -122,4 +122,4 @@
 - 2026-12-01：第 2 段 RED。新增 6 個測試，`go test ./internal/dashboard/ -run 'HomeLayout|HistoryUI|HomeInput'` → FAIL，都是預期原因：`TestHomeLayout_HomeViewHeightExcludesHeader`（仍是 `min-height: 100vh`）、`TestHomeLayout_EntriesConsolidated`（仍有 `pickMode('discover')`／`pickMode('url')`／其他方式、進階非一列）、`TestHistoryUI_CollapsedToThreeWithShowAll`（「最近紀錄標題列要包在 .history-head」）、`TestHomeInput_EnterSubmitsShiftEnterNewline`（「找不到函式 onHomeInputEnter」）、`TestHomeInput_AutoGrowCapped`（「找不到函式 autoGrowHomeInput」）、`TestHomeInput_LaunchButtonsEqualWeight`（探測按鈕仍有 `btn-secondary`）。照 Decisions 調整的 `TestHomeInput_ParseBoxOnHome` 在 RED 時就是綠的（guided／scenario／generate 與 `launchFromHome` 原本就在首頁），屬預期。
 - 2026-12-01：第 2 段 GREEN，`09a247f`。同一指令 19 個測試全 PASS；內嵌 JS 以 `node --check` 驗過語法。
 - 2026-12-01：第 3 段：`go test -race ./...` 全部 ok（16 個套件）、`go vet ./...` 乾淨、`gofmt -l .` 無輸出。`generate_test.go` 未改（`pickMode('generate')` 仍在首頁）。待主對話無頭瀏覽器量測。
-- 2026-12-01：文件同步（README 入口表、getting-started、CHANGELOG [Unreleased]），commit 見下一筆。
+- 2026-12-01：文件同步（README 入口表、getting-started、CHANGELOG [Unreleased]）與本卡紀錄，`9265e5a`。
