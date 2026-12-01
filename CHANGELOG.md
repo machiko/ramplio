@@ -7,6 +7,10 @@ Ramplio 的所有重要變更都記錄於此。
 
 ## [Unreleased]
 
+---
+
+## [v3.7.0] — 完全離線、零外連與靜態介紹頁 (2026-12-02)
+
 ### 新增
 - **介紹頁**: 新增 `site/`（index.html、style.css、app.js），由 `.github/workflows/pages.yml` 部署到 GitHub Pages（push 到 main 且改到 `site/**`，或手動觸發）。純靜態、沒有建置步驟；不載入任何外部字型、CDN 或分析腳本，也不寫 Cookie 或 localStorage。頁面用 meta CSP 鎖死（`default-src 'self'`、`connect-src 'none'`，不需要 `unsafe-inline`／`unsafe-eval`），文字一律用 `textContent` 更新。英文預設，可切換繁中（或用 `?lang=zh-TW`）。首頁重播一次預錄的容量探測（探測序列與判定規則跟 `ramplio discover` 相同），附重播與暫停；安裝段落有「直接下載」（GitHub Releases，預設）、Go Install、Homebrew 三個分頁與一鍵複製（Homebrew tap 尚未上線，分頁先標示「即將推出」）。守門測試（`internal/webassets/site_guard_test.go`）擋下外部載入、CSP 被放寬、內嵌腳本或樣式、HTML 解析類 API、缺少 `rel="noopener noreferrer"` 的外連，以及中英字典不一致或沒用到的 key。第一次部署前要啟用 Pages，見 `docs/releasing.md`；Homebrew tap 的啟用清單也在同一份文件。
 
