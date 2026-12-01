@@ -1,0 +1,42 @@
+# 介紹頁(site/)部署到 GitHub Pages。純靜態檔,沒有建置步驟。
+# 第一次使用前要在 Settings → Pages 把 Source 設為「GitHub Actions」(見 docs/releasing.md)。
+name: Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+
+# 預設不給任何權限,由 job 自行宣告需要的最小集合
+permissions: {}
+
+# 同一時間只跑一個部署;進行中的部署不取消,避免網站停在半套狀態
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read   # checkout
+      pages: write     # 部署到 Pages
+      id-token: write  # deploy-pages 以 OIDC 驗證部署來源
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/
+
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

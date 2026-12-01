@@ -4,10 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Ramplio Report</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <!-- 完全離線:Chart.js 整份內嵌,字型用系統字型備援 -->
+  <script>{{chartJS}}</script>
   <style>
     :root {
       --bg: #202124; --surface: #292a2d; --card: #303134; --border: #3c4043;
@@ -345,7 +343,7 @@ new Chart(document.getElementById('overallChart'), {
 {{if .Steps}}
 // Per-step grouped bar chart (p50 / p90 / p99)
 const stepData = [
-  {{range .Steps}}{name:{{printf "%q" .Name}}, p50:{{.P50Ms}}, p90:{{.P90Ms}}, p99:{{.P99Ms}}},
+  {{range .Steps}}{name:{{.Name}}, p50:{{.P50Ms}}, p90:{{.P90Ms}}, p99:{{.P99Ms}}},
   {{end}}
 ];
 

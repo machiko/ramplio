@@ -19,6 +19,7 @@ import (
 	"github.com/machiko/ramplio/v3/internal/importer"
 	"github.com/machiko/ramplio/v3/internal/metrics"
 	"github.com/machiko/ramplio/v3/internal/reporter"
+	"github.com/machiko/ramplio/v3/internal/webassets"
 )
 
 // StepMetric is the per-step metrics payload in a wsMessage.
@@ -142,6 +143,8 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.serveDashboard)
+	// 前端函式庫不需要 token:SPA 要先載入它們才讀得到 ?token=。
+	mux.Handle("/assets/", webassets.Handler())
 	mux.HandleFunc("/ws", s.requireToken(s.handleWS))
 	mux.HandleFunc("/api/run", s.guardOrigin(s.requireToken(s.handleRun)))
 	mux.HandleFunc("/api/stop", s.guardOrigin(s.requireToken(s.handleStop)))
@@ -188,8 +191,26 @@ func (s *Server) Start(ctx context.Context) error {
 	return <-ready
 }
 
+// dashboardCSP blocks every external origin: scripts, styles, fonts, images and
+// connections may only come from the dashboard itself (plus data: images).
+// connect-src 'self' also covers the same-origin /ws WebSocket (CSP Level 3);
+// ws:/wss: are deliberately omitted because they would allow any host.
+// The goal of this phase is "zero external origins", not a strict script
+// policy: 'unsafe-inline' is needed for the inline app script and
+// style attributes, and 'unsafe-eval' because the Vue global build compiles
+// in-DOM templates at runtime with new Function.
+const dashboardCSP = "default-src 'self'; " +
+	"script-src 'self' 'unsafe-inline' 'unsafe-eval'; " +
+	"style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data:; " +
+	"connect-src 'self'; " +
+	"font-src 'self'; " +
+	"object-src 'none'; " +
+	"base-uri 'self'"
+
 func (s *Server) serveDashboard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", dashboardCSP)
 	_, _ = w.Write(dashboardHTML)
 }
 
