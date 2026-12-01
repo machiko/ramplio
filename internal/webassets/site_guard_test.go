@@ -129,12 +129,42 @@ func TestSite_EveryI18nKeyHasBothTranslations(t *testing.T) {
 		used[m[1]] = true
 	}
 	// 以字串串接組出的 key(status.<狀態>、btn.<播放狀態>)要逐一列出
-	for _, k := range []string{"status.pass", "status.warn", "status.fail", "btn.play", "btn.pause"} {
+	for _, k := range []string{"status.probing", "status.pass", "status.warn", "status.fail", "btn.play", "btn.pause"} {
 		used[k] = true
 	}
 	require.NotEmpty(t, used)
 	for k := range used {
 		assert.True(t, en[k], "key %s 沒有定義", k)
+	}
+	for k := range en {
+		assert.True(t, used[k], "key %s 沒有任何地方使用(孤兒 key)", k)
+	}
+}
+
+// 安裝分頁只提供目前就裝得到的方式:直接下載執行檔(預設)、go install,Homebrew 標示即將推出。
+func TestSite_InstallTabsAreBinaryGoAndHomebrew(t *testing.T) {
+	html := readSiteFile(t, "index.html")
+	tabs := regexp.MustCompile(`(?s)<button[^>]*role="tab"[^>]*\bid="([^"]+)"[^>]*aria-selected="(true|false)"`).FindAllStringSubmatch(html, -1)
+
+	ids := make([]string, 0, len(tabs))
+	var selected []string
+	for _, m := range tabs {
+		ids = append(ids, m[1])
+		if m[2] == "true" {
+			selected = append(selected, m[1])
+		}
+	}
+	assert.Equal(t, []string{"tab-dl", "tab-go", "tab-brew"}, ids)
+	assert.Equal(t, []string{"tab-dl"}, selected, "預設選取直接下載")
+	assert.Regexp(t, `id="panel-dl" aria-labelledby="tab-dl">`, html, "預設分頁的面板不得 hidden")
+	assert.Regexp(t, `id="panel-go" aria-labelledby="tab-go" hidden>`, html)
+	assert.Regexp(t, `id="panel-brew" aria-labelledby="tab-brew" hidden>`, html)
+}
+
+// 不提供 Docker 映像,介紹頁不得出現任何 Docker 安裝方式或字眼。
+func TestSite_HasNoDockerReferences(t *testing.T) {
+	for _, name := range []string{"index.html", "style.css", "app.js"} {
+		assert.NotContains(t, strings.ToLower(readSiteFile(t, name)), "docker", name)
 	}
 }
 

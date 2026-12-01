@@ -126,27 +126,22 @@
       <p class="section-sub" data-i18n="install.sub">A single binary. Runs on your machine; nothing is sent anywhere.</p>
 
       <div class="tabs" role="tablist" data-i18n-aria="install.tabs" aria-label="Install methods">
-        <button type="button" role="tab" class="tab" id="tab-docker" aria-controls="panel-docker" aria-selected="true">Docker</button>
-        <button type="button" role="tab" class="tab" id="tab-brew" aria-controls="panel-brew" aria-selected="false" tabindex="-1">Homebrew</button>
-        <button type="button" role="tab" class="tab" id="tab-go" aria-controls="panel-go" aria-selected="false" tabindex="-1">Go</button>
-        <button type="button" role="tab" class="tab" id="tab-dl" aria-controls="panel-dl" aria-selected="false" tabindex="-1" data-i18n="install.download">Download</button>
-      </div>
-      <div class="tab-panel" role="tabpanel" id="panel-docker" aria-labelledby="tab-docker">
-        <div class="cmd"><code>docker run --rm ghcr.io/machiko/ramplio https://example.com</code><button type="button" class="copy" data-i18n-aria="copy.aria" aria-label="Copy command"><svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M300-200q-24 0-42-18t-18-42v-560q0-24 18-42t42-18h440q24 0 42 18t18 42v560q0 24-18 42t-42 18H300Zm0-60h440v-560H300v560ZM180-80q-24 0-42-18t-18-42v-620h60v620h500v60H180Zm120-180v-560 560Z"/></svg><span class="copy-label" data-i18n="copy.label">Copy</span></button></div>
-        <p class="panel-note" data-i18n="install.docker.note">linux/amd64 and linux/arm64. Inside the container, localhost is the container itself — use host.docker.internal to reach your machine.</p>
+        <button type="button" role="tab" class="tab" id="tab-dl" aria-controls="panel-dl" aria-selected="true" data-i18n="install.download">Direct Binary</button>
+        <button type="button" role="tab" class="tab" id="tab-go" aria-controls="panel-go" aria-selected="false" tabindex="-1">Go Install</button>
+        <button type="button" role="tab" class="tab" id="tab-brew" aria-controls="panel-brew" aria-selected="false" tabindex="-1" data-i18n="install.brew.tab">Homebrew (soon)</button>
       </div>
 
-      <div class="tab-panel" role="tabpanel" id="panel-brew" aria-labelledby="tab-brew" hidden>
-        <div class="cmd"><code>brew install machiko/tap/ramplio</code><button type="button" class="copy" data-i18n-aria="copy.aria" aria-label="Copy command"><svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M300-200q-24 0-42-18t-18-42v-560q0-24 18-42t42-18h440q24 0 42 18t18 42v560q0 24-18 42t-42 18H300Zm0-60h440v-560H300v560ZM180-80q-24 0-42-18t-18-42v-620h60v620h500v60H180Zm120-180v-560 560Z"/></svg><span class="copy-label" data-i18n="copy.label">Copy</span></button></div>
-        <p class="panel-note" data-i18n="install.brew.note">Coming soon: the Homebrew tap is not live yet. Use Docker, Go or a prebuilt binary for now.</p>
+      <div class="tab-panel" role="tabpanel" id="panel-dl" aria-labelledby="tab-dl">
+        <p class="panel-note" data-i18n="install.dl.note">Prebuilt binaries for macOS (arm64/amd64), Linux (amd64/arm64) and Windows (amd64). Unzip and run — no dependencies.</p>
+        <a class="btn btn-primary" href="https://github.com/machiko/ramplio/releases" rel="noopener noreferrer" data-i18n="install.dl.link">Open GitHub Releases</a>
       </div>
       <div class="tab-panel" role="tabpanel" id="panel-go" aria-labelledby="tab-go" hidden>
         <div class="cmd"><code>go install github.com/machiko/ramplio/v3/cmd/ramplio@latest</code><button type="button" class="copy" data-i18n-aria="copy.aria" aria-label="Copy command"><svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M300-200q-24 0-42-18t-18-42v-560q0-24 18-42t42-18h440q24 0 42 18t18 42v560q0 24-18 42t-42 18H300Zm0-60h440v-560H300v560ZM180-80q-24 0-42-18t-18-42v-620h60v620h500v60H180Zm120-180v-560 560Z"/></svg><span class="copy-label" data-i18n="copy.label">Copy</span></button></div>
         <p class="panel-note" data-i18n="install.go.note">Requires Go 1.25 or later.</p>
       </div>
-      <div class="tab-panel" role="tabpanel" id="panel-dl" aria-labelledby="tab-dl" hidden>
-        <p class="panel-note" data-i18n="install.dl.note">Prebuilt binaries for macOS (arm64/amd64), Linux (amd64/arm64) and Windows (amd64). Unzip and run — no dependencies.</p>
-        <a class="btn btn-primary" href="https://github.com/machiko/ramplio/releases" rel="noopener noreferrer" data-i18n="install.dl.link">Open GitHub Releases</a>
+      <div class="tab-panel" role="tabpanel" id="panel-brew" aria-labelledby="tab-brew" hidden>
+        <div class="cmd"><code>brew install machiko/tap/ramplio</code><button type="button" class="copy" data-i18n-aria="copy.aria" aria-label="Copy command"><svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M300-200q-24 0-42-18t-18-42v-560q0-24 18-42t42-18h440q24 0 42 18t18 42v560q0 24-18 42t-42 18H300Zm0-60h440v-560H300v560ZM180-80q-24 0-42-18t-18-42v-620h60v620h500v60H180Zm120-180v-560 560Z"/></svg><span class="copy-label" data-i18n="copy.label">Copy</span></button></div>
+        <p class="panel-note" data-i18n="install.brew.note">Coming soon: the Homebrew tap is not live yet. Download a prebuilt binary or use go install for now.</p>
       </div>
       <p class="copy-status" id="copy-status" role="status" aria-live="polite"></p>
     </section>
