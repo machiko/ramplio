@@ -560,3 +560,22 @@ func TestHomeInput_LaunchButtonsEqualWeight(t *testing.T) {
 	assert.Less(t, strings.Index(actions, "launchFromHome('url')"), strings.Index(actions, "固定人數跑 30 秒"))
 	assert.Less(t, strings.Index(actions, "launchFromHome('discover')"), strings.Index(actions, "逐步加壓"))
 }
+
+// ── 卡 H1 第 5 段第 1 輪(審查 M1、L3) ──
+
+// 審查 M1:首頁用 v-if,離開再回來時 textarea 會重建;回到首頁(與首次掛載)也要重算高度,
+// 否則留在框內的多行 curl 會縮成 1 行且捲不動。
+func TestHomeInput_AutoGrowOnReturnHome(t *testing.T) {
+	html := servedHTML(t)
+	assert.Contains(t, html, "watch(view, (v) => { if (v === 'home') nextTick(autoGrowHomeInput); });")
+	assert.Contains(t, html, "onMounted(autoGrowHomeInput);")
+}
+
+// 審查 L3:讀取紀錄失敗時清空清單,「顯示全部 (N)」不會依舊資料顯示。
+func TestHistoryUI_ClearsListOnLoadError(t *testing.T) {
+	body := jsFunction(t, servedHTML(t), "loadHistory")
+	assert.Contains(t, body, "if (!res.ok) { historyAll.value = []; historyError.value =")
+	catchAt := strings.Index(body, "} catch (err) {")
+	require.GreaterOrEqual(t, catchAt, 0)
+	assert.Contains(t, body[catchAt:], "historyAll.value = [];")
+}

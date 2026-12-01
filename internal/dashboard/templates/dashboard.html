@@ -3478,6 +3478,9 @@ createApp({
     }
     // 程式清空(解析成功)時也要縮回 1 行,所以看 homeInput 而不是只聽 input 事件
     watch(homeInput, () => nextTick(autoGrowHomeInput));
+    // 首頁用 v-if,離開再回來 textarea 會重建成 1 行;回首頁與首次掛載時都要重算(審查 M1)
+    watch(view, (v) => { if (v === 'home') nextTick(autoGrowHomeInput); });
+    onMounted(autoGrowHomeInput);
     function onHomeInputEnter(e) {
       // Shift+Enter 換行;輸入法組字中(Safari 以 keyCode 229 表示)按 Enter 是選字,都放行
       if (e.shiftKey || e.isComposing || e.keyCode === 229) return;
@@ -4188,12 +4191,14 @@ createApp({
     async function loadHistory() {
       try {
         const res = await apiFetch('/api/history');
-        if (!res.ok) { historyError.value = (await res.text()) || '讀取紀錄失敗'; return; }
+        if (!res.ok) { historyAll.value = []; historyError.value = (await res.text()) || '讀取紀錄失敗'; return; }
         const data = await res.json();
         historyDisabled.value = !!data.disabled;
         historyAll.value = (data.runs || []).slice(0, HISTORY_MAX);
         historyError.value = '';
       } catch (err) {
+        // 讀取失敗時清掉舊清單,「顯示全部 (N)」才不會依舊資料顯示(審查 L3)
+        historyAll.value = [];
         historyError.value = err.message || '讀取紀錄失敗';
       }
     }
