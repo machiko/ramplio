@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -97,18 +98,21 @@ func TestDashboardCompare_DiscoverCardAndAutoLabel(t *testing.T) {
 	assert.Contains(t, html, "跟上一次比")
 }
 
-// 卡 G2a 驗收 1、2:首頁最上方一個輸入框,貼網址或 curl 按「解析」,經 apiFetch 呼叫
-// /api/parse-target;原本的入口保留在「其他方式」。
+// 卡 G2a 驗收 1、2:首頁最上方一個輸入框,貼網址或 curl 按「下一步」,經 apiFetch 呼叫
+// /api/parse-target。卡 H1 Decisions:首頁直接提供 guided、scenario、generate 三個入口;
+// 快速測試與探測由解析後預覽卡的 launchFromHome('url'|'discover') 提供(仍可從首頁到達)。
 func TestHomeInput_ParseBoxOnHome(t *testing.T) {
 	html := servedHTML(t)
-	home := html[strings.Index(html, `v-if="view === 'home'"`):strings.Index(html, `v-if="view === 'setup'"`)]
+	home := homeSection(t, html)
 	assert.Contains(t, home, `v-model="homeInput"`)
 	assert.Contains(t, home, `@click="parseHomeInput"`)
-	assert.Contains(t, home, "其他方式")
-	for _, mode := range []string{"discover", "guided", "url", "scenario", "generate"} {
-		assert.Contains(t, home, "pickMode('"+mode+"')", "原本的入口 %s 要保留", mode)
+	for _, mode := range []string{"guided", "scenario", "generate"} {
+		assert.Contains(t, home, "pickMode('"+mode+"')", "首頁要保留入口 %s", mode)
 	}
-	assert.Less(t, strings.Index(home, `v-model="homeInput"`), strings.Index(home, "其他方式"), "輸入框要在其他方式上方")
+	for _, mode := range []string{"url", "discover"} {
+		assert.Contains(t, home, "launchFromHome('"+mode+"')", "%s 要能從首頁預覽卡到達", mode)
+	}
+	assert.Less(t, strings.Index(home, `v-model="homeInput"`), strings.Index(home, "pickMode('guided')"), "輸入框要在其他入口上方")
 	body := jsFunction(t, html, "parseHomeInput")
 	assert.Contains(t, body, "apiFetch('/api/parse-target'")
 }
@@ -436,4 +440,123 @@ func TestHistoryUI_TargetNotSqueezedByNumbers(t *testing.T) {
 	assert.Regexp(t, `\.history-row\s*\{[^}]*grid-template-areas:\s*"time kind target action"\s*"\. \. nums action"`, html)
 	assert.Regexp(t, `\.history-target\s*\{[^}]*grid-area:\s*target;`, html)
 	assert.Regexp(t, `\.history-nums\s*\{[^}]*grid-area:\s*nums;`, html)
+}
+
+// ── 卡 H1:首頁一屏 ──
+
+// homeSection 取出首頁模板。
+func homeSection(t *testing.T, html string) string {
+	t.Helper()
+	start := strings.Index(html, `v-if="view === 'home'"`)
+	end := strings.Index(html, `v-if="view === 'setup'"`)
+	require.GreaterOrEqual(t, start, 0)
+	require.Greater(t, end, start)
+	return html[start:end]
+}
+
+// 驗收 1:首頁最小高度扣掉 56px 的頂部標題列,空白首頁不會因此出現捲軸。
+func TestHomeLayout_HomeViewHeightExcludesHeader(t *testing.T) {
+	html := servedHTML(t)
+	assert.Regexp(t, `\.header\s*\{[^}]*height:\s*56px;`, html, "頂部標題列高度改了要一起改首頁的扣除值")
+	assert.Regexp(t, `\.home-view\s*\{[^}]*min-height:\s*calc\(100vh - 56px\);`, html)
+	assert.NotRegexp(t, `\.home-view\s*\{[^}]*min-height:\s*100vh;`, html)
+}
+
+// 驗收 2:首頁不再有探測、快速測試大卡片;帶我設定是獨立橫幅,上傳與精靈是一列進階按鈕;
+// 由上而下:輸入框 → 帶我設定 → 進階 → 最近紀錄。
+func TestHomeLayout_EntriesConsolidated(t *testing.T) {
+	home := homeSection(t, servedHTML(t))
+	for _, gone := range []string{"pickMode('discover')", "pickMode('url')", `class="home-cards"`, "home-card--primary", "其他方式"} {
+		assert.NotContains(t, home, gone)
+	}
+	assert.Contains(t, home, `<button class="home-guided-banner" @click="pickMode('guided')">`)
+	assert.Contains(t, home, "不知道怎麼設定？")
+	assert.Contains(t, home, "回答幾個問題，自動配好測試 →")
+	assert.Contains(t, home, "進階：上傳 HAR／YAML 情境（多步驟、登入）")
+	assert.Contains(t, home, "進階：用精靈產生情境檔（變動參數）")
+	assert.Contains(t, home, "launchFromHome('url')")
+	assert.Contains(t, home, "launchFromHome('discover')")
+
+	order := []string{`v-model="homeInput"`, "pickMode('guided')", "pickMode('scenario')", "pickMode('generate')", "最近紀錄"}
+	for i := 1; i < len(order); i++ {
+		assert.Less(t, strings.Index(home, order[i-1]), strings.Index(home, order[i]), "%s 要在 %s 上方", order[i-1], order[i])
+	}
+	assert.Regexp(t, `\.home-advanced-links\s*\{[^}]*flex-direction:\s*row;`, servedHTML(t), "進階按鈕排成一列")
+}
+
+// 驗收 3:最近紀錄預設 3 筆,超過時標題列有「顯示全部 (N)」,展開後可收合;最多 10 筆。
+func TestHistoryUI_CollapsedToThreeWithShowAll(t *testing.T) {
+	html := servedHTML(t)
+	home := homeSection(t, html)
+	assert.Contains(t, html, "const HISTORY_COLLAPSED = 3;")
+	assert.Contains(t, html, "const HISTORY_MAX = 10;")
+	assert.Contains(t, html, "historyExpanded.value ? historyAll.value : historyAll.value.slice(0, HISTORY_COLLAPSED)")
+	assert.Contains(t, jsFunction(t, html, "loadHistory"), "historyAll.value = (data.runs || []).slice(0, HISTORY_MAX)")
+
+	start := strings.Index(home, `<div class="history-head">`)
+	require.GreaterOrEqual(t, start, 0, "最近紀錄標題列要包在 .history-head")
+	head := home[start:]
+	end := strings.Index(head, "\n      </div>\n")
+	require.Greater(t, end, 0)
+	head = head[:end]
+	assert.Contains(t, head, "最近紀錄")
+	assert.Contains(t, head, `v-if="historyAll.length > HISTORY_COLLAPSED"`, "不到 4 筆不顯示按鈕")
+	assert.Contains(t, head, `@click="historyExpanded = !historyExpanded"`)
+	assert.Contains(t, head, "historyExpanded ? '收合' : '顯示全部 (' + historyAll.length + ')'")
+}
+
+// 驗收 4:輸入框按 Enter 等於按「下一步」;Shift+Enter 換行;輸入法組字中不送出。
+func TestHomeInput_EnterSubmitsShiftEnterNewline(t *testing.T) {
+	html := servedHTML(t)
+	home := homeSection(t, html)
+	assert.Contains(t, home, `@keydown.enter="onHomeInputEnter"`)
+	assert.Contains(t, home, "{{ parsing ? '解析中…' : '下一步' }}")
+	assert.Contains(t, home, "貼網址或 curl，GET 會先送 1 個預檢請求，再選擇測試方式")
+	body := jsFunction(t, html, "onHomeInputEnter")
+	guard := strings.Index(body, "if (e.shiftKey || e.isComposing")
+	prevent := strings.Index(body, "e.preventDefault()")
+	submit := strings.Index(body, "parseHomeInput()")
+	require.GreaterOrEqual(t, guard, 0, "Shift 與組字中要先放行(換行/選字)")
+	require.Greater(t, prevent, guard)
+	require.Greater(t, submit, prevent)
+	assert.Contains(t, body, "parsing.value || !homeInput.value.trim()", "跟按鈕一樣,解析中或空白時不送出")
+}
+
+// 驗收 4:輸入框預設 1 行,隨內容長高到 140px 為止,超過時框內捲動;清空後回到 1 行。
+func TestHomeInput_AutoGrowCapped(t *testing.T) {
+	html := servedHTML(t)
+	home := homeSection(t, html)
+	assert.Contains(t, home, `ref="homeInputEl"`)
+	assert.Regexp(t, `<textarea v-model="homeInput" class="home-input" rows="1"`, home)
+	assert.Contains(t, html, "const HOME_INPUT_MAX_HEIGHT = 140;")
+	body := jsFunction(t, html, "autoGrowHomeInput")
+	auto := strings.Index(body, "el.style.height = 'auto'")
+	set := strings.Index(body, "Math.min(el.scrollHeight, HOME_INPUT_MAX_HEIGHT) + 'px'")
+	require.GreaterOrEqual(t, auto, 0, "先設 auto 才量得到縮小後的 scrollHeight")
+	require.Greater(t, set, auto)
+	assert.Contains(t, body, "el.scrollHeight > HOME_INPUT_MAX_HEIGHT ? 'auto' : 'hidden'")
+	assert.Contains(t, html, "watch(homeInput, () => nextTick(autoGrowHomeInput))", "程式清空(解析成功)時也要縮回")
+}
+
+// 驗收 5:預覽卡兩顆開跑按鈕外觀相同,各附一行白話說明。
+func TestHomeInput_LaunchButtonsEqualWeight(t *testing.T) {
+	home := homeSection(t, servedHTML(t))
+	start := strings.Index(home, `<div class="target-actions">`)
+	require.GreaterOrEqual(t, start, 0)
+	actions := home[start:]
+	end := strings.Index(actions, "\n        </div>\n")
+	require.Greater(t, end, 0)
+	actions = actions[:end]
+	assert.NotContains(t, actions, "btn-secondary")
+
+	classOf := func(mode string) string {
+		m := regexp.MustCompile(`<button class="([^"]+)" @click="launchFromHome\('` + mode + `'\)"`).FindStringSubmatch(actions)
+		require.Len(t, m, 2, "找不到 %s 按鈕", mode)
+		return m[1]
+	}
+	assert.Equal(t, classOf("url"), classOf("discover"))
+	assert.Contains(t, actions, "固定人數跑 30 秒，看穩不穩")
+	assert.Contains(t, actions, "逐步加壓，找出最多撐幾人")
+	assert.Less(t, strings.Index(actions, "launchFromHome('url')"), strings.Index(actions, "固定人數跑 30 秒"))
+	assert.Less(t, strings.Index(actions, "launchFromHome('discover')"), strings.Index(actions, "逐步加壓"))
 }
