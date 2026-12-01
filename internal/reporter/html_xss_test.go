@@ -15,6 +15,8 @@ import (
 const (
 	scriptBreakout = `</script><script>alert(1)</script>`
 	imgOnerror     = `<img src=x onerror=alert(1)>`
+	// 放進 class 屬性的值:試圖關掉屬性並加上事件處理器。
+	classBreakout = `x" onmouseover="alert(1)`
 )
 
 // 報告的文字全部可能來自外部:step 名稱取自情境檔/HAR,`ramplio report` 也會讀
@@ -28,11 +30,11 @@ func xssReport() reporter.Report {
 			{Name: `GET /api?q="中文"&x='1'`, Total: 5, P50Ms: 1, P90Ms: 2, P99Ms: 4},
 		},
 		Verdict: reporter.Interpretation{
-			Level:      "good",
+			Level:      classBreakout,
 			Bottleneck: payload,
 			OneLiner:   payload,
 			Diagnosis: []reporter.Finding{{
-				Severity: "info", Icon: "ℹ",
+				Severity: classBreakout, Icon: "ℹ",
 				Title: payload, Cause: payload, Evidence: payload, Action: payload,
 			}},
 		},
@@ -54,6 +56,14 @@ func TestWriteHTML_EscapesInjectedMarkupInText(t *testing.T) {
 	assert.NotContains(t, out, imgOnerror, "<img onerror> 原樣輸出會直接執行")
 	assert.NotContains(t, out, "<script>alert(1)")
 	assert.Contains(t, out, "&lt;img src=x onerror=alert(1)&gt;", "文字應以跳脫後的形式顯示")
+}
+
+// class 屬性裡的值(結論等級、診斷嚴重度)不得跳出引號、多出事件屬性。
+func TestWriteHTML_EscapesInjectedValueInClassAttribute(t *testing.T) {
+	out := renderXSSReport(t)
+
+	assert.NotContains(t, out, `" onmouseover="alert(1)`)
+	assert.Contains(t, out, `class="verdict x&#34; onmouseover=&#34;alert(1)"`)
 }
 
 // 注入內容不得多開或提早關掉 <script>:只能有 Chart.js 本體與報告腳本兩段。

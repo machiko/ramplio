@@ -194,8 +194,9 @@ func (s *Server) Start(ctx context.Context) error {
 // dashboardCSP blocks every external origin: scripts, styles, fonts, images and
 // connections may only come from the dashboard itself (plus data: images).
 // connect-src 'self' also covers the same-origin /ws WebSocket (CSP Level 3);
-// ws:/wss: are deliberately omitted because they would allow any host. The goal of this phase is "zero external origins", not a
-// strict script policy: 'unsafe-inline' is needed for the inline app script and
+// ws:/wss: are deliberately omitted because they would allow any host.
+// The goal of this phase is "zero external origins", not a strict script
+// policy: 'unsafe-inline' is needed for the inline app script and
 // style attributes, and 'unsafe-eval' because the Vue global build compiles
 // in-DOM templates at runtime with new Function.
 const dashboardCSP = "default-src 'self'; " +
