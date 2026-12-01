@@ -3,7 +3,7 @@
 - 分支：`feat/dashboard-g3`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/dashboard-g3`）
 - 基準：`main` @ c5de2f1（G1、G2a、G2b 已合併，尚未發版）
 - 規模：一般（含資安面：新端點會讀磁碟上的紀錄檔，並輸出含請求內容的情境檔）
-- 狀態：第 2、3 段完成（2026-12-01）：實作、完成檢查與整套測試全綠；待第 4 段獨立審查。golangci-lint 待 CI 確認；未做瀏覽器／手動端到端試跑
+- 狀態：第 4 段獨立審查通過（無 CRITICAL／HIGH）；第 5 段第 1 輪修正完成（2026-12-01），整套測試全綠，待複審／交付。golangci-lint 待 CI 確認；未做瀏覽器／手動端到端試跑
 
 ## 規格
 
@@ -122,6 +122,9 @@ GUI 路線的最後一張（2026-11-30 與 agy 的共識）。G1 讓 GUI 跑完�
 - 2026-12-01：錯誤對應：新增 `dashboard.ErrNotFound` → 404；`/api/discover/scenario` 其他錯誤（含模板標記、環境變數撞名）一律 409；`/api/history` 讀不到目錄回 500。
 - 2026-12-01：`/api/history/report` 的 `Content-Disposition` 檔名固定 `ramplio-report.html`（不把 id 放進 header），前端下載時另取 `ramplio-report-<id>.html`。
 - 2026-12-01：最近紀錄的 `kind: run` 一律標「快速測試」（照規格；CLI `run --scenario` 的紀錄也會標成快速測試）。
+- 2026-12-01：規格用語調整（使用者裁決，第 5 段第 1 輪）：最近紀錄把 `kind: run` 標成「壓測」，取代上一條的「快速測試」。理由：CLI `run --scenario` 也存成 `run`，標「快速測試」不精準。前端斷言、docs、CHANGELOG 同步改用語。
+- 2026-12-01：審查 L4 修正：`/api/history`、`/api/history/report` 讀目錄失敗（非 ErrNotFound）回固定訊息「讀取紀錄失敗，詳細原因請看啟動 ramplio 的終端機」，原始錯誤（含本機路徑）以 `fmt.Fprintf(os.Stderr, "warning: …")` 記在伺服器端（沿用 cmd 層既有寫法；`internal/dashboard` 原本沒有 logger）。`/api/discover/scenario` 的 409 訊息是 CLI 的拒絕文字、不含路徑，維持原樣。
+- 2026-12-01：審查不處理項（使用者裁決）：M3 前端只有字串斷言（沿用專案慣例，沒有 JS 測試框架）；L5 `lastDiscover` 保留到下一次探測開始（含憑證，只在記憶體）；L6 中斷判定以 `runDiscover` 結束時的 `ctx.Err()` 為準。
 
 ## History
 
@@ -132,3 +135,7 @@ GUI 路線的最後一張（2026-11-30 與 agy 的共識）。G1 讓 GUI 跑完�
 - 2026-12-01：第 2 段 GREEN：完成檢查 16 個測試全過（cmd/ramplio 7.1s、internal/dashboard 1.1s）。過程中修了兩處：測試 fixture 的快速測試紀錄補上 `CreatedAt`（共用 JSON fixture 沒有時間）；CSS 註解寫到「v-html」字樣被守門測試抓到，改寫註解。commit `0c72416`。
 - 2026-12-01：第 3 段：`go test -race ./...` 全部 ok、`go build ./...`、`go vet ./...` 乾淨、`gofmt -l .` 無輸出；內嵌 JS 以 `node --check` 檢查語法通過。golangci-lint 本機沒裝，待 CI 確認。手動起 dashboard 打 API 的試跑被權限擋下，未做。
 - 2026-12-01：文件：CHANGELOG [Unreleased] 新增兩條、`docs/getting-started.md` dashboard 段落補兩段；與本 CARD 更新同一個 docs commit。
+- 2026-12-01：補記：上一筆 docs commit 為 `e895bb9`。
+- 2026-12-01：第 4 段獨立審查通過，無 CRITICAL／HIGH；使用者裁決第 5 段第 1 輪修 M1、M2、L4 與「壓測」標示。
+- 2026-12-01：第 5 段第 1 輪，新測試先跑：M1 `TestDiscoverScenario_API_ErrorMapping` 新增即綠（實作本來就正確）；M2 `TestDashScenario_ClearedWhenNewDiscoverStarts` 新增即綠；L4 `TestHistory_API_MethodAndReadErrorHidePath`、`TestHistoryReport_API_ReadErrorHidesPath` 紅——`"讀取紀錄目錄 /Users/someone/project/.ramplio 失敗: permission denied" should not contain "/Users/someone/project/.ramplio"`、`does not contain "讀取紀錄失敗"`（其中 405 斷言新增即綠）。
+- 2026-12-01：修正後上述 4 個與 `TestHistoryUI_*` 全過；`go test -race ./...` 全部 ok、`go build ./...`、`go vet ./...` 乾淨、`gofmt -l .` 無輸出。commit `971a170`。
