@@ -3,7 +3,7 @@
 - 分支：`fix/home-adv-links-gap`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/home-adv-gap`）
 - 基準：`main` @ b552228（G1–G3 已合併，尚未發版）
 - 規模：一般（改首頁版面與互動；不碰後端與安全守門）
-- 狀態：第 4 段獨立審查通過（無 CRITICAL／HIGH）；第 5 段第 1 輪修完 M1、L3，本機測試全綠（2026-12-01）；待主對話複驗與無頭瀏覽器量測
+- 狀態：第 5 段完成、logo 調整已 commit，主對話已用無頭瀏覽器確認兩種解析度無捲軸（2026-12-01）；第 6 段待 push
 
 ## 規格
 
@@ -127,3 +127,4 @@
 - 2026-12-01：文件同步（README 入口表、getting-started、CHANGELOG [Unreleased]）與本卡紀錄，`9265e5a`。
 - 2026-12-01：第 4 段獨立審查通過（無 CRITICAL／HIGH）。
 - 2026-12-01：第 5 段第 1 輪，`45bead7`。RED：新增 `TestHomeInput_AutoGrowOnReturnHome`（缺 `watch(view, …nextTick(autoGrowHomeInput))` 與 `onMounted(autoGrowHomeInput)`）、`TestHistoryUI_ClearsListOnLoadError`（catch 區塊沒有 `historyAll.value = [];`）皆因預期原因失敗；GREEN：`-run 'HomeLayout|HistoryUI|HomeInput'` ok。`node --check` 通過；`go test -race ./...` 16 個套件全 ok、`go vet ./...` 乾淨、`gofmt -l .` 無輸出。
+- 2026-12-01：使用者實測覺得 logo 太小，放大到 56px（下方間距 12px）、標題 38px，`453480b`；主對話以無頭瀏覽器量過 1440×800、1280×720 仍無捲軸。
