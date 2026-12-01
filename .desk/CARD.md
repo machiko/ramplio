@@ -3,7 +3,7 @@
 - 分支：`fix/home-adv-links-gap`（worktree：`/Users/reyes/Workspace/ramplio-worktrees/home-adv-gap`）
 - 基準：`main` @ b552228（G1–G3 已合併，尚未發版）
 - 規模：一般（改首頁版面與互動；不碰後端與安全守門）
-- 狀態：第 2 段實作完成、第 3 段本機測試全綠（2026-12-01）；待主對話無頭瀏覽器量測（驗收 1、3、4）與第 4 段獨立審查
+- 狀態：第 4 段獨立審查通過（無 CRITICAL／HIGH）；第 5 段第 1 輪修完 M1、L3，本機測試全綠（2026-12-01）；待主對話複驗與無頭瀏覽器量測
 
 ## 規格
 
@@ -113,6 +113,8 @@
 - 2026-12-01（實作）：輸入法組字判斷除了 `e.isComposing`，另加 `e.keyCode === 229`（Safari 選字時送出的 keydown 沒有設 isComposing）。只多不少，不影響規格。
 - 2026-12-01（實作）：首頁拿掉大卡片後，`.home-cards`／`.home-card*` 的 CSS 只剩首頁用過，一併刪除，避免死碼。`TestHomeUI_AdvancedLinksHaveGap` 的容器與間距斷言原樣保留，`.home-advanced-links` 改成 `flex-direction: row`。
 - 2026-12-01（實作）：CHANGELOG [Unreleased] 裡 G2a 那條（同樣未發版）原本寫「按『解析』」「原本的入口移到下方『其他方式』」，跟新版面矛盾，改成「下一步」並刪掉「其他方式」一句；先前「兩顆進階按鈕黏在一起」的修正併進新的「首頁一個畫面看完」描述。歷史版本區塊未動。
+- 2026-12-01（第 5 段第 1 輪，使用者裁決）：修 M1（首頁用 v-if，離開再回來 textarea 重建，留在框內的多行 curl 縮成 1 行且捲不動）：view 變回 home 時 `nextTick(autoGrowHomeInput)`，`onMounted` 也呼叫一次。修 L3：`loadHistory` 讀取失敗（非 2xx 或例外）時清空 `historyAll`，「顯示全部 (N)」不會依舊資料顯示。
+- 2026-12-01（第 5 段第 1 輪，使用者裁決不修）：LOW「視窗縮放時輸入框高度不重算」——寬度變動只影響換行，影響小，不修。LOW「測試用縮排字串（如 `\n        </div>\n`）切區塊，模板縮排一改就會誤判」——沿用本檔既有慣例（`TestHomeInput_RawHeadersOnlyInEditor` 同做法），失敗時是 require 紅燈而非誤綠，不修。
 
 ## History
 
@@ -123,3 +125,5 @@
 - 2026-12-01：第 2 段 GREEN，`09a247f`。同一指令 19 個測試全 PASS；內嵌 JS 以 `node --check` 驗過語法。
 - 2026-12-01：第 3 段：`go test -race ./...` 全部 ok（16 個套件）、`go vet ./...` 乾淨、`gofmt -l .` 無輸出。`generate_test.go` 未改（`pickMode('generate')` 仍在首頁）。待主對話無頭瀏覽器量測。
 - 2026-12-01：文件同步（README 入口表、getting-started、CHANGELOG [Unreleased]）與本卡紀錄，`9265e5a`。
+- 2026-12-01：第 4 段獨立審查通過（無 CRITICAL／HIGH）。
+- 2026-12-01：第 5 段第 1 輪，`45bead7`。RED：新增 `TestHomeInput_AutoGrowOnReturnHome`（缺 `watch(view, …nextTick(autoGrowHomeInput))` 與 `onMounted(autoGrowHomeInput)`）、`TestHistoryUI_ClearsListOnLoadError`（catch 區塊沒有 `historyAll.value = [];`）皆因預期原因失敗；GREEN：`-run 'HomeLayout|HistoryUI|HomeInput'` ok。`node --check` 通過；`go test -race ./...` 16 個套件全 ok、`go vet ./...` 乾淨、`gofmt -l .` 無輸出。
