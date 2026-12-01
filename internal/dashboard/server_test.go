@@ -53,22 +53,34 @@ type mockController struct {
 	preflightBlock   chan struct{}
 
 	scenarioCalls    int
+	scenarioErr      error
 	historyCalls     int
+	historyErr       error
 	historyReportIDs []string
+	historyReportErr error
 }
 
 func (m *mockController) DiscoverScenario() (dashboard.DiscoverScenarioFile, error) {
 	m.scenarioCalls++
+	if m.scenarioErr != nil {
+		return dashboard.DiscoverScenarioFile{}, m.scenarioErr
+	}
 	return dashboard.DiscoverScenarioFile{Filename: "scenario.yaml", EnvNames: []string{}}, nil
 }
 
 func (m *mockController) History() (dashboard.HistoryList, error) {
 	m.historyCalls++
+	if m.historyErr != nil {
+		return dashboard.HistoryList{}, m.historyErr
+	}
 	return dashboard.HistoryList{Runs: []dashboard.HistoryRun{}}, nil
 }
 
 func (m *mockController) WriteHistoryReport(id string, _ io.Writer) error {
 	m.historyReportIDs = append(m.historyReportIDs, id)
+	if m.historyReportErr != nil {
+		return m.historyReportErr
+	}
 	return fmt.Errorf("mock: %w", dashboard.ErrNotFound)
 }
 

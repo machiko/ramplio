@@ -645,3 +645,25 @@ func TestHistoryReport_RejectsTraversalAndUnknown(t *testing.T) {
 		}
 	}
 }
+
+// 審查 M2:新的探測一開始就清掉上一次的結果,進行中呼叫轉情境回 ErrNotFound(404)。
+func TestDashScenario_ClearedWhenNewDiscoverStarts(t *testing.T) {
+	target := okTarget(t)
+	c := newDashController(protocols.DefaultHTTPConfig(), nil)
+	runDashDiscover(t, c, dashboard.DiscoverRequest{URL: target.URL})
+	if _, err := c.DiscoverScenario(); err != nil {
+		t.Fatalf("第一次探測完成後應能轉情境: %v", err)
+	}
+
+	if err := c.StartDiscover(dashboard.DiscoverRequest{URL: target.URL, Tolerance: "2s", MaxRPS: 5, ProbeDuration: "20s"}); err != nil {
+		t.Fatalf("第二次 StartDiscover: %v", err)
+	}
+	t.Cleanup(func() { c.Stop(); waitDashDone(t, c, dashHistoryWait) })
+
+	if _, err := c.DiscoverScenario(); !errors.Is(err, dashboard.ErrNotFound) {
+		t.Errorf("新探測進行中應回 ErrNotFound,得到 %v", err)
+	}
+	if status, body := postDashScenario(t, c); status != http.StatusNotFound {
+		t.Errorf("新探測進行中應回 404,得到 %d: %.80s", status, body)
+	}
+}

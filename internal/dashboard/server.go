@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -526,7 +527,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := s.ctrl.History()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeHistoryReadError(w, err)
 		return
 	}
 	writeNoStoreJSON(w, list)
@@ -541,11 +542,11 @@ func (s *Server) handleHistoryReport(w http.ResponseWriter, r *http.Request) {
 	// 先寫進 buffer:產生失敗時還能回乾淨的錯誤(同 handleReport)。
 	var buf bytes.Buffer
 	if err := s.ctrl.WriteHistoryReport(r.URL.Query().Get("id"), &buf); err != nil {
-		status := http.StatusInternalServerError
 		if errors.Is(err, ErrNotFound) {
-			status = http.StatusNotFound
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
 		}
-		http.Error(w, err.Error(), status)
+		writeHistoryReadError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -553,6 +554,14 @@ func (s *Server) handleHistoryReport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(buf.Bytes())
+}
+
+// historyReadErrorMsg 是讀紀錄失敗時回給瀏覽器的固定訊息;原始錯誤含本機路徑,只記在伺服器端。
+const historyReadErrorMsg = "讀取紀錄失敗，詳細原因請看啟動 ramplio 的終端機"
+
+func writeHistoryReadError(w http.ResponseWriter, err error) {
+	fmt.Fprintf(os.Stderr, "warning: 讀取執行紀錄失敗: %v\n", err)
+	http.Error(w, historyReadErrorMsg, http.StatusInternalServerError)
 }
 
 func writeNoStoreJSON(w http.ResponseWriter, v any) {

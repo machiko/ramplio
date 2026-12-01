@@ -343,13 +343,16 @@ with the CLI's message, when the probe was stopped or the safe limit is 0.
 
 **Recent runs on the home page.** 最近紀錄 (recent runs) lists the newest 10
 records from the same `.ramplio/runs/` directory the CLI uses, newest first:
-time, kind (quick test or discovery), the target (masked when saved), and the
-numbers — p95, RPS and error rate for a quick test, the safe limit for a
-discovery. Quick-test records have 開報告 (open report), which downloads the
+time, kind (壓測 load test — any `run`, including `run --scenario` — or
+探測 discovery), the target (masked when saved), and the numbers — p95, RPS and
+error rate for a load test, the safe limit for a discovery. Load-test records
+have 開報告 (open report), which downloads the
 same HTML that `ramplio report` produces for that record; discovery records
 have no report. The list reloads every time you return to the home page.
-Invalid record files are skipped. Started with `--no-history`, the list says
-recording is off for this session. `/api/history` and `/api/history/report`
+Invalid record files are skipped. If the record directory cannot be read, the
+page shows a fixed message and the details (including the local path) are
+printed in the terminal running ramplio. Started with `--no-history`, the list
+says recording is off for this session. `/api/history` and `/api/history/report`
 require the token when one is set, and the report endpoint only serves records
 that the record list itself returns — an `id` is never used to build a path.
 

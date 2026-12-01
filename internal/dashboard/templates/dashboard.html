@@ -1978,10 +1978,10 @@
       <div class="home-prompt">最近紀錄</div>
       <div v-if="historyError" class="history-error">{{ historyError }}</div>
       <div v-else-if="historyDisabled" class="history-empty">這次啟動沒有開啟紀錄（--no-history）</div>
-      <div v-else-if="!historyRuns.length" class="history-empty">還沒有紀錄，跑完一次快速測試或探測就會出現在這裡</div>
+      <div v-else-if="!historyRuns.length" class="history-empty">還沒有紀錄，跑完一次壓測或探測就會出現在這裡</div>
       <div v-for="r in historyRuns" :key="r.id" class="history-row">
         <span class="history-time">{{ fmtHistoryTime(r.created_at) }}</span>
-        <span class="history-kind">{{ r.kind === 'discover' ? '探測' : '快速測試' }}</span>
+        <span class="history-kind">{{ r.kind === 'discover' ? '探測' : '壓測' }}</span>
         <span class="history-target" :title="r.target">{{ r.target }}</span>
         <span v-if="r.kind === 'discover'" class="history-nums">安全上限 {{ r.safe_limit ?? '—' }} req/s</span>
         <span v-else class="history-nums">p95 {{ fmt1(r.p95_ms) }}ms · {{ fmt1(r.rps) }} req/s · 錯誤率 {{ fmt2(r.error_rate_pct) }}%</span>

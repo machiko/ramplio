@@ -390,7 +390,7 @@ func TestHistoryUI_ListOnHome(t *testing.T) {
 		`v-if="r.has_report"`,
 		`@click="openHistoryReport(r.id)"`,
 		"{{ r.target }}",
-		"r.kind === 'discover' ? '探測' : '快速測試'",
+		"r.kind === 'discover' ? '探測' : '壓測'",
 		"r.p95_ms", "r.rps", "r.error_rate_pct", "r.safe_limit",
 	} {
 		assert.Contains(t, home, marker)
