@@ -412,3 +412,18 @@ func TestHistoryUI_NoVHTML(t *testing.T) {
 	assert.NotContains(t, html, "v-html")
 	assert.NotContains(t, html, "innerHTML")
 }
+
+// 首頁「其他方式」下的兩顆「進階」按鈕要包在有間距的容器裡,換行後不會黏在一起。
+func TestHomeUI_AdvancedLinksHaveGap(t *testing.T) {
+	html := servedHTML(t)
+
+	start := strings.Index(html, `<div class="home-advanced-links">`)
+	require.GreaterOrEqual(t, start, 0, "進階按鈕要包在 .home-advanced-links 容器裡")
+	end := strings.Index(html[start:], "</div>")
+	require.Greater(t, end, 0)
+	block := html[start : start+end]
+
+	assert.Contains(t, block, "pickMode('scenario')")
+	assert.Contains(t, block, "pickMode('generate')")
+	assert.Regexp(t, `\.home-advanced-links\s*\{[^}]*display:\s*flex;[^}]*gap:\s*\d+px`, html)
+}

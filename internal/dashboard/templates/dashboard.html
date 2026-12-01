@@ -1809,6 +1809,7 @@
       letter-spacing: 0.5px;
       box-shadow: var(--shadow-1);
     }
+    .home-advanced-links { display: flex; flex-direction: column; align-items: center; gap: 10px; }
     .home-discover-link {
       display: inline-flex;
       align-items: center;
@@ -1967,12 +1968,14 @@
         <div class="home-card-desc">直接輸入 URL，自訂並發數與測試時間。</div>
       </div>
     </div>
-    <button class="home-discover-link" @click="pickMode('scenario')">
-      <span class="material-symbols-outlined">upload_file</span> 進階：上傳 HAR 或 YAML 情境（多步驟、登入流程）→
-    </button>
-    <button class="home-discover-link" @click="pickMode('generate')">
-      <span class="material-symbols-outlined">edit_note</span> 進階：用精靈產生情境檔（變動參數、逐步設定）→
-    </button>
+    <div class="home-advanced-links">
+      <button class="home-discover-link" @click="pickMode('scenario')">
+        <span class="material-symbols-outlined">upload_file</span> 進階：上傳 HAR 或 YAML 情境（多步驟、登入流程）→
+      </button>
+      <button class="home-discover-link" @click="pickMode('generate')">
+        <span class="material-symbols-outlined">edit_note</span> 進階：用精靈產生情境檔（變動參數、逐步設定）→
+      </button>
+    </div>
 
     <div class="history-box">
       <div class="home-prompt">最近紀錄</div>
