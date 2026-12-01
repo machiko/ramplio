@@ -108,7 +108,7 @@ func TestDashboardHTML_SendsCSPBlockingExternalOrigins(t *testing.T) {
 		"script-src 'self' 'unsafe-inline' 'unsafe-eval'",
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data:",
-		"connect-src 'self' ws: wss:",
+		"connect-src 'self';",
 		"font-src 'self'",
 		"object-src 'none'",
 		"base-uri 'self'",
@@ -116,5 +116,7 @@ func TestDashboardHTML_SendsCSPBlockingExternalOrigins(t *testing.T) {
 		assert.Contains(t, csp, directive)
 	}
 	assert.NotContains(t, csp, "https:", "CSP 不得放行任何外部 https origin")
+	// 同源 /ws 已由 'self' 涵蓋;ws:/wss: 會放行任意主機的 WebSocket。
+	assert.NotContains(t, csp, "ws:", "CSP 不得放行任意主機的 WebSocket")
 	assert.NotContains(t, csp, "*", "CSP 不得使用萬用字元")
 }
