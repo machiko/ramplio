@@ -10,6 +10,9 @@ Ramplio 的所有重要變更都記錄於此。
 ### 變更
 - **儀表板與 HTML 報告完全離線、不連任何外部 origin**: 以前儀表板從 unpkg、jsDelivr 載入 Vue 與 Chart.js，從 Google Fonts 載入字型與圖示字型；HTML 報告也從 jsDelivr 載入 Chart.js。現在 Vue 3.5.46 與 Chart.js 4.4.0 內嵌在 binary 裡（儀表板與報告共用同一份），儀表板從同源的 `/assets/vue.global.prod.js`、`/assets/chart.umd.min.js` 載入（GET／HEAD 以外回 405，不需要 token），HTML 報告則把 Chart.js 整份內嵌，離線打開也畫得出圖。字型改用系統字型，6 個圖示改成內嵌 SVG。儀表板首頁加上 Content-Security-Policy，只允許同源資源。守門測試會掃過所有內嵌模板，擋下任何外部載入。第三方授權見 `THIRD_PARTY_NOTICES.md`。HTML 報告因此每份大約多 200 KB。
 
+### 修正
+- **HTML 報告不再能被注入腳本**: 以前報告用 `text/template` 產生，step 名稱、診斷與結論文字都原樣輸出。情境檔、HAR 或 `ramplio report --input` 讀入的 JSON 只要在名稱裡放 `</script><script>…` 或 `<img onerror=…>`，打開報告就會執行。現在改用 `html/template`，每個欄位依所在位置（HTML 文字、屬性、腳本字串）跳脫，圖表標籤照原文顯示。
+
 ---
 
 ## [v3.6.0] — 網頁版也上手就會用 (2026-12-01)
