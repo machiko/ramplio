@@ -224,3 +224,116 @@ func TestHomeInput_GuidedWriteConfirm(t *testing.T) {
 	assert.Contains(t, body, "allow_write: guided.allowWrite")
 	assert.Contains(t, html, "watch(() => [guided.url, guided.method, guided.scenario_kind], () => { guided.allowWrite = false; })")
 }
+
+// ── 卡 G2b:預檢面板與調整參數再跑 ──
+
+// 驗收 7:三處(首頁解析卡、快速測試、探測設定頁)都有預檢面板,且經 apiFetch 打 /api/preflight。
+func TestPreflightUI_PanelOnThreePages(t *testing.T) {
+	html := servedHTML(t)
+	assert.Equal(t, 3, strings.Count(html, "<preflight-panel "), "首頁、快速測試、探測各一個")
+	body := jsFunction(t, html, "runPreflight")
+	assert.Contains(t, body, "apiFetch('/api/preflight'")
+	assert.Contains(t, body, "allow_write:")
+}
+
+// 驗收 7:安全方法解析後自動預檢;寫入型不自動送出。
+func TestPreflightUI_AutoOnlyForSafeMethods(t *testing.T) {
+	html := servedHTML(t)
+	body := jsFunction(t, html, "parseHomeInput")
+	assert.Contains(t, body, "if (!homeNeedsConfirm.value && !hasMethodQueryParam(target.url)) runPreflight('home')")
+}
+
+// 驗收 7:寫入型沒勾確認時預檢按鈕 disabled。
+func TestPreflightUI_WriteNeedsConfirmBeforePreflight(t *testing.T) {
+	html := servedHTML(t)
+	body := jsFunction(t, html, "canPreflight")
+	assert.Contains(t, body, "allowWrite")
+	assert.Contains(t, html, ":disabled=\"!canRun || state.loading\"")
+}
+
+// 驗收 7:連不上時開跑要二次確認(按鈕變「仍要開跑」)。
+func TestPreflightUI_UnreachableNeedsSecondClick(t *testing.T) {
+	html := servedHTML(t)
+	guard := jsFunction(t, html, "guardUnreachable")
+	assert.Contains(t, guard, "'unreachable'")
+	assert.Contains(t, jsFunction(t, html, "runTest"), "if (guardUnreachable('url')) return;")
+	assert.Contains(t, jsFunction(t, html, "startDiscover"), "if (guardUnreachable('discover')) return;")
+	assert.Contains(t, html, "仍要開跑")
+}
+
+// 驗收 6(前端):預檢面板只顯示遮罩網址,不顯示 header 與 body。
+func TestPreflightUI_PanelShowsMaskedURLOnly(t *testing.T) {
+	html := servedHTML(t)
+	start := strings.Index(html, "PREFLIGHT_PANEL_TEMPLATE")
+	require.GreaterOrEqual(t, start, 0)
+	end := strings.Index(html[start:], "`;")
+	require.Greater(t, end, 0)
+	tpl := html[start : start+end]
+	assert.Contains(t, tpl, "r.display_url")
+	assert.NotContains(t, tpl, "r.url")
+	assert.NotContains(t, tpl, "headers")
+	assert.NotContains(t, tpl, "body")
+}
+
+// 驗收 8:三種結果頁都有「調整參數再跑」與「回首頁」,舊按鈕名稱移除。
+func TestRerunUI_ButtonsOnResultPages(t *testing.T) {
+	html := servedHTML(t)
+	assert.Equal(t, 2, strings.Count(html, "調整參數再跑</button>"), "result(快速/情境)與 discover-result 各一個")
+	assert.Equal(t, 2, strings.Count(html, "回首頁</button>"))
+	assert.NotContains(t, html, "Run Again")
+	assert.NotContains(t, html, "▶&nbsp; 重新探測")
+	assert.Contains(t, html, "重新整理後無法帶回 header／body，請重新貼上")
+}
+
+// 驗收 8:開跑時記下參數,再跑時帶回對應設定頁且寫入確認重設。
+func TestRerunUI_RestoresParamsAndResetsWriteConfirm(t *testing.T) {
+	html := servedHTML(t)
+	assert.Contains(t, jsFunction(t, html, "runTest"), "lastRun.value = { kind: 'url'")
+	assert.Contains(t, jsFunction(t, html, "startDiscover"), "lastRun.value = { kind: 'discover'")
+	assert.Contains(t, jsFunction(t, html, "startScenario"), "lastRun.value = { kind: 'scenario'")
+	assert.Contains(t, jsFunction(t, html, "startGuided"), "lastRun.value = null")
+
+	body := jsFunction(t, html, "rerunWithParams")
+	for _, marker := range []string{
+		"Object.assign(form, run.form)",
+		"Object.assign(discoverForm, run.form)",
+		"urlMode.value = run.urlMode",
+		"scenarioVUs.value = run.vus",
+		"scenarioDuration.value = run.duration",
+		"view.value = 'setup'",
+		"await nextTick()",
+		"form.allowWrite = false",
+		"discoverForm.allowWrite = false",
+	} {
+		assert.Contains(t, body, marker)
+	}
+}
+
+// 審查 M1:網址 query 帶 _method/method(不分大小寫)時,伺服器可能當寫入處理,不自動預檢。
+func TestPreflightUI_NoAutoPreflightWithMethodQuery(t *testing.T) {
+	html := servedHTML(t)
+	assert.Contains(t, jsFunction(t, html, "parseHomeInput"),
+		"if (!homeNeedsConfirm.value && !hasMethodQueryParam(target.url)) runPreflight('home')")
+	body := jsFunction(t, html, "hasMethodQueryParam")
+	assert.Contains(t, body, "new URL(")
+	assert.Contains(t, body, ".toLowerCase()")
+	assert.Contains(t, body, "'_method'")
+	assert.Contains(t, body, "'method'")
+}
+
+// 審查 L1:帶入首頁結果前先 resetPreflight(遞增 seq),目標表單上的舊預檢回來時才不會蓋掉。
+func TestPreflightUI_LaunchResetsBeforeCarry(t *testing.T) {
+	body := jsFunction(t, servedHTML(t), "launchFromHome")
+	reset := strings.Index(body, "resetPreflight(dest)")
+	carry := strings.Index(body, "Object.assign(pf[dest]")
+	require.GreaterOrEqual(t, reset, 0, "要先 resetPreflight(dest)")
+	require.GreaterOrEqual(t, carry, 0)
+	assert.Less(t, reset, carry, "reset 要在帶入之前")
+}
+
+// 審查 L2:預檢進行中開跑按鈕 disabled,不能繞過「仍要開跑」。
+func TestPreflightUI_RunDisabledWhilePreflightLoading(t *testing.T) {
+	html := servedHTML(t)
+	assert.Contains(t, html, `:disabled="submitting || pf.url.loading || (quickNeedsConfirm && !form.allowWrite)"`)
+	assert.Contains(t, html, `:disabled="submitting || pf.discover.loading || !discoverForm.url || (discoverNeedsConfirm && !discoverForm.allowWrite)"`)
+}

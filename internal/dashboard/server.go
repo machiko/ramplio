@@ -83,7 +83,12 @@ type Server struct {
 	upgrader websocket.Upgrader
 	addr     string
 	ctx      context.Context
+	// preflightSlots 限制同時進行的預檢數量(每個都會對目標送真實請求並佔住連線)。
+	preflightSlots chan struct{}
 }
+
+// maxConcurrentPreflights 是同時進行的預檢上限;滿了立即回 429,不排隊。
+const maxConcurrentPreflights = 4
 
 // New creates a dashboard Server backed by the given Controller.
 // host defaults to DefaultHost (loopback only) when empty.
@@ -93,10 +98,11 @@ func New(ctrl Controller, host string, port int, token string) *Server {
 		host = DefaultHost
 	}
 	s := &Server{
-		ctrl:  ctrl,
-		host:  host,
-		port:  port,
-		token: token,
+		ctrl:           ctrl,
+		host:           host,
+		port:           port,
+		token:          token,
+		preflightSlots: make(chan struct{}, maxConcurrentPreflights),
 	}
 	s.upgrader = websocket.Upgrader{CheckOrigin: s.sameOrigin}
 	return s
@@ -146,6 +152,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/discover", s.guardOrigin(s.requireToken(s.handleDiscover)))
 	mux.HandleFunc("/api/baseline", s.guardOrigin(s.requireToken(s.handleBaseline)))
 	mux.HandleFunc("/api/parse-target", s.guardOrigin(s.requireToken(s.handleParseTarget)))
+	mux.HandleFunc("/api/preflight", s.guardOrigin(s.requireToken(s.handlePreflight)))
 
 	// ReadHeaderTimeout guards against slowloris-style header stalls. Read/Write
 	// timeouts are deliberately omitted: /ws streams metrics on a long-lived
@@ -220,7 +227,7 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// maxRequestBytes 是 /api/run、/api/discover、/api/parse-target 的 request body 上限:
+// maxRequestBytes 是 /api/run、/api/discover、/api/parse-target、/api/preflight 的 request body 上限:
 // 一段 curl 或一個 API body 遠小於此,上限防止誤貼大檔佔用記憶體。
 const maxRequestBytes = 1 << 20
 
@@ -275,6 +282,40 @@ func (s *Server) handleParseTarget(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(preview)
+}
+
+// handlePreflight 對目標送 1 個真實請求並回傳結構化結果。連不上也回 200
+// (預檢本身成功執行);輸入錯誤或寫入守門 → 400;同時進行的預檢已達上限 → 429。
+// 預檢跟著 r.Context() 走:瀏覽器斷線就提前結束。不寫任何 log。
+func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req PreflightRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	select {
+	case s.preflightSlots <- struct{}{}:
+		defer func() { <-s.preflightSlots }()
+	default:
+		http.Error(w, fmt.Sprintf("同時進行的預檢已達上限(%d 個),請等前面的預檢結束再試", maxConcurrentPreflights),
+			http.StatusTooManyRequests)
+		return
+	}
+	report, err := s.ctrl.Preflight(r.Context(), req)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, ErrInvalidRequest) {
+			status = http.StatusBadRequest
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(report)
 }
 
 // maxBaselineBytes 是上傳 baseline 的大小上限;正常快照僅數 KB,

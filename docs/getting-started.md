@@ -302,6 +302,33 @@ the method and method-override headers: a `?_method=` query parameter or a
 Header values and bodies never appear in the live stream, `/api/status`,
 run records or the server log.
 
+**Preflight before you run.** The parsed-target card, the quick-test page and
+the capacity-discovery page each have a 預檢 (preflight) button that sends one
+real request — headers and body included — and shows the result: green with the
+HTTP status and a DNS / connect / TLS / first-byte breakdown, yellow when the
+target is reachable but did not answer in time (you can still run), or red with
+the reason and a suggestion when it cannot be reached (DNS, connection refused,
+TLS). After a red result the run button asks for a second click
+(仍要開跑, "run anyway"). A safe request (GET/HEAD/OPTIONS without a
+method-override header) is preflighted automatically right after parsing, so
+pasting a GET URL sends one preflight request right away. A URL whose query
+string has a `_method` or `method` parameter (any letter case) is not sent
+automatically; press the button yourself. A
+write-type request is never sent automatically and the button stays disabled
+until the confirmation box is ticked. `/api/preflight` applies the same write
+guard (400 without `"allow_write": true`), and its response contains only the
+masked URL and timings — no header values or body. At most 4 preflights run at
+once (the next one gets 429), and a preflight stops when the browser
+disconnects.
+
+**Adjust and run again.** Quick-test, discovery and scenario result pages have
+調整參數再跑 (adjust and run again), which reopens the setup page with the last
+run's method, URL, headers, body, VUs/RPS, duration and discovery settings.
+The write confirmation is always cleared, so each write run is confirmed anew.
+The parameters live only in the browser tab: after a reload the button is
+replaced by a hint to paste the request again. 回首頁 (back to home) replaces
+the old Run Again / 重新探測 buttons.
+
 The dashboard shows RPS, latency percentiles (p50/p90/p99), error rate, and
 active VU count as time-series charts. No extra software required — it is served
 directly by the Ramplio binary.

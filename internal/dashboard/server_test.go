@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +44,28 @@ type mockController struct {
 	parseErr       error
 	discoverCalled []dashboard.DiscoverRequest
 	discoverErr    error
+
+	preflightMu      sync.Mutex
+	preflightCalled  []dashboard.PreflightRequest
+	preflightReport  dashboard.PreflightReport
+	preflightErr     error
+	preflightStarted chan struct{}
+	preflightBlock   chan struct{}
+}
+
+// Preflight 會被 HTTP handler 並行呼叫:紀錄加鎖;preflightStarted/preflightBlock
+// 讓測試把預檢卡在進行中(檢查同時數量上限)。
+func (m *mockController) Preflight(_ context.Context, req dashboard.PreflightRequest) (dashboard.PreflightReport, error) {
+	m.preflightMu.Lock()
+	m.preflightCalled = append(m.preflightCalled, req)
+	m.preflightMu.Unlock()
+	if m.preflightStarted != nil {
+		m.preflightStarted <- struct{}{}
+	}
+	if m.preflightBlock != nil {
+		<-m.preflightBlock
+	}
+	return m.preflightReport, m.preflightErr
 }
 
 func (m *mockController) ParseTarget(input string) (dashboard.TargetPreview, error) {
@@ -730,6 +753,7 @@ func TestOrigin_AllStateChangingRoutesGuarded(t *testing.T) {
 		{http.MethodPost, "/api/discover"},
 		{http.MethodPost, "/api/baseline"},
 		{http.MethodPost, "/api/parse-target"},
+		{http.MethodPost, "/api/preflight"},
 		{http.MethodDelete, "/api/baseline"},
 	}
 	for _, r := range routes {
@@ -741,6 +765,7 @@ func TestOrigin_AllStateChangingRoutesGuarded(t *testing.T) {
 			assert.False(t, ctrl.stopCalled)
 			assert.False(t, ctrl.clearBaselineCalled)
 			assert.Nil(t, ctrl.loadBaselineRaw)
+			assert.Empty(t, ctrl.preflightCalled)
 		})
 	}
 }
