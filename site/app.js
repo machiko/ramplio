@@ -64,9 +64,8 @@
       'f4.title': 'Beyond plain HTTP',
       'f4.body': 'SSE time-to-first-token, WebSocket sessions, HAR and cURL import, baseline comparison, and trace-based bottleneck attribution.',
       'footer.title': 'Open source, MIT licensed',
-      'footer.sub': 'Star the repo, file an issue, or sponsor the work to keep Ramplio free and ad-free.',
+      'footer.sub': 'Star the repo, file an issue, or contribute on GitHub.',
       'footer.repo': 'View on GitHub',
-      'footer.sponsor': 'Sponsor',
       'footer.note': 'This page sets no cookies, runs no analytics and loads nothing from other sites.'
     },
     'zh-TW': {
@@ -127,9 +126,8 @@
       'f4.title': '不只是 HTTP',
       'f4.body': '支援 SSE 首個 token 時間（TTFT）、WebSocket 連線、HAR 與 cURL 匯入、基準比較，以及用 trace 找出瓶頸環節。',
       'footer.title': '開源，MIT 授權',
-      'footer.sub': '給 repo 一顆星、回報問題，或贊助開發，讓 Ramplio 維持免費、沒有廣告。',
+      'footer.sub': '給 repo 一顆星、回報問題，或直接在 GitHub 上參與貢獻。',
       'footer.repo': '前往 GitHub',
-      'footer.sponsor': '贊助',
       'footer.note': '這個頁面不寫 Cookie、不做分析追蹤，也不從其他網站載入任何東西。'
     }
   };

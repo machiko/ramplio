@@ -109,7 +109,7 @@ func TestSite_ExternalLinksHaveNoopenerNoreferrer(t *testing.T) {
 		assert.Contains(t, tokens, "noopener", a)
 		assert.Contains(t, tokens, "noreferrer", a)
 	}
-	assert.NotZero(t, external, "頁尾至少有 GitHub 與 Sponsors 外連")
+	assert.NotZero(t, external, "頁尾與安裝區至少有 GitHub 外連")
 }
 
 // 英文與繁中字典的 key 集合要完全相同,且 HTML 與 JS 用到的每個 key 都要有定義,
