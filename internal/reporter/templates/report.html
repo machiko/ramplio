@@ -343,7 +343,7 @@ new Chart(document.getElementById('overallChart'), {
 {{if .Steps}}
 // Per-step grouped bar chart (p50 / p90 / p99)
 const stepData = [
-  {{range .Steps}}{name:{{printf "%q" .Name}}, p50:{{.P50Ms}}, p90:{{.P90Ms}}, p99:{{.P99Ms}}},
+  {{range .Steps}}{name:{{.Name}}, p50:{{.P50Ms}}, p90:{{.P90Ms}}, p99:{{.P99Ms}}},
   {{end}}
 ];
 
