@@ -427,3 +427,13 @@ func TestHomeUI_AdvancedLinksHaveGap(t *testing.T) {
 	assert.Contains(t, block, "pickMode('generate')")
 	assert.Regexp(t, `\.home-advanced-links\s*\{[^}]*display:\s*flex;[^}]*gap:\s*\d+px`, html)
 }
+
+// 最近紀錄:目標網址獨占第一行的剩餘寬度,數字放到第二行,不會被數字和按鈕擠成「http://…」。
+func TestHistoryUI_TargetNotSqueezedByNumbers(t *testing.T) {
+	html := servedHTML(t)
+
+	assert.Regexp(t, `\.history-row\s*\{[^}]*display:\s*grid;`, html)
+	assert.Regexp(t, `\.history-row\s*\{[^}]*grid-template-areas:\s*"time kind target action"\s*"\. \. nums action"`, html)
+	assert.Regexp(t, `\.history-target\s*\{[^}]*grid-area:\s*target;`, html)
+	assert.Regexp(t, `\.history-nums\s*\{[^}]*grid-area:\s*nums;`, html)
+}

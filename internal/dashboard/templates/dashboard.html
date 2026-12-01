@@ -1830,13 +1830,17 @@
     .history-box { width: 100%; max-width: 720px; margin: 24px auto 0; }
     .history-empty { font-size: 13px; color: var(--text-muted, #9aa0a6); padding: 8px 0; }
     .history-error { font-size: 12px; color: var(--red); padding: 4px 0; }
-    .history-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px;
+    /* 兩行:目標網址獨占第一行剩餘寬度,數字在第二行,按鈕跨兩行靠右 */
+    .history-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto;
+                   grid-template-areas: "time kind target action" ". . nums action";
+                   column-gap: 12px; row-gap: 2px; align-items: center; text-align: left; padding: 8px 12px;
                    border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 13px; }
-    .history-time { font-family: var(--font-mono); white-space: nowrap; opacity: 0.8; }
-    .history-kind { white-space: nowrap; }
-    .history-target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    .history-time { grid-area: time; font-family: var(--font-mono); white-space: nowrap; opacity: 0.8; }
+    .history-kind { grid-area: kind; white-space: nowrap; }
+    .history-target { grid-area: target; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                       font-family: var(--font-mono); }
-    .history-nums { font-family: var(--font-mono); white-space: nowrap; }
+    .history-nums { grid-area: nums; font-family: var(--font-mono); white-space: nowrap; font-size: 12px; opacity: 0.75; }
+    .history-row .btn-report { grid-area: action; margin-right: 0; }
     /* 探測結果轉情境檔(卡 G3):說明文字與 CLI --save-scenario 同一份 */
     .scenario-save { margin: 16px 24px 0; padding: 12px 16px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; }
     .scenario-notes { margin-top: 10px; font-size: 13px; line-height: 1.7; }
