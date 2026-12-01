@@ -7,6 +7,9 @@ Ramplio 的所有重要變更都記錄於此。
 
 ## [Unreleased]
 
+### 新增
+- **介紹頁**: 新增 `site/`（index.html、style.css、app.js），由 `.github/workflows/pages.yml` 部署到 GitHub Pages（push 到 main 且改到 `site/**`，或手動觸發）。純靜態、沒有建置步驟；不載入任何外部字型、CDN 或分析腳本，也不寫 Cookie 或 localStorage。頁面用 meta CSP 鎖死（`default-src 'self'`、`connect-src 'none'`，不需要 `unsafe-inline`／`unsafe-eval`），文字一律用 `textContent` 更新。英文預設，可切換繁中（或用 `?lang=zh-TW`）。首頁重播一次預錄的容量探測（探測序列與判定規則跟 `ramplio discover` 相同），附重播與暫停；安裝段落有「直接下載」（GitHub Releases，預設）、Go Install、Homebrew 三個分頁與一鍵複製（Homebrew tap 尚未上線，分頁先標示「即將推出」）。守門測試（`internal/webassets/site_guard_test.go`）擋下外部載入、CSP 被放寬、內嵌腳本或樣式、HTML 解析類 API、缺少 `rel="noopener noreferrer"` 的外連，以及中英字典不一致或沒用到的 key。第一次部署前要啟用 Pages，見 `docs/releasing.md`；Homebrew tap 的啟用清單也在同一份文件。
+
 ### 變更
 - **儀表板與 HTML 報告完全離線、不連任何外部 origin**: 以前儀表板從 unpkg、jsDelivr 載入 Vue 與 Chart.js，從 Google Fonts 載入字型與圖示字型；HTML 報告也從 jsDelivr 載入 Chart.js。現在 Vue 3.5.46 與 Chart.js 4.4.0 內嵌在 binary 裡（儀表板與報告共用同一份），儀表板從同源的 `/assets/vue.global.prod.js`、`/assets/chart.umd.min.js` 載入（GET／HEAD 以外回 405，不需要 token），HTML 報告則把 Chart.js 整份內嵌，離線打開也畫得出圖。字型改用系統字型，6 個圖示改成內嵌 SVG。儀表板首頁加上 Content-Security-Policy，只允許同源資源（含連線：`connect-src 'self'`，不放行其他主機的 WebSocket）。即時資料走同源 WebSocket，需要把 `'self'` 套用到 WebSocket 的現代瀏覽器（Chrome、Firefox、Safari 15.4 以上）；更舊的瀏覽器會擋下 `/ws`，儀表板收不到即時數據。守門測試會掃過所有內嵌模板，擋下任何外部載入。第三方授權見 `THIRD_PARTY_NOTICES.md`。HTML 報告因此每份大約多 200 KB。
 
