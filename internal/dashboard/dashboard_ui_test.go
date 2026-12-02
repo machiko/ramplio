@@ -579,3 +579,51 @@ func TestHistoryUI_ClearsListOnLoadError(t *testing.T) {
 	require.GreaterOrEqual(t, catchAt, 0)
 	assert.Contains(t, body[catchAt:], "historyAll.value = [];")
 }
+
+// Discover 拐點曲線圖:進行中(discover-live)與結果頁(discover-result)都掛上
+// <discover-knee-chart>,門檻線消費後端回報並鎖存的 tolerance_ms(1x / 1.5x,與 prober.go 同源),
+// 且只依 no_response 略過無回應點(不誤殺本機亞毫秒正常回應)。
+func TestDiscoverKneeChart_MountedInLiveAndResult(t *testing.T) {
+	html := servedHTML(t)
+	liveIdx := strings.Index(html, `v-else-if="view === 'discover-live'"`)
+	resIdx := strings.Index(html, `v-else-if="view === 'discover-result'"`)
+	scriptIdx := strings.LastIndex(html, "<script>")
+	require.Greater(t, liveIdx, 0)
+	require.Greater(t, resIdx, liveIdx)
+	require.Greater(t, scriptIdx, resIdx)
+
+	liveSec := html[liveIdx:resIdx]
+	resSec := html[resIdx:scriptIdx]
+	for name, sec := range map[string]string{"discover-live": liveSec, "discover-result": resSec} {
+		assert.Contains(t, sec, "<discover-knee-chart", "%s 應顯示拐點圖", name)
+		for _, prop := range []string{`:probes="discoverProbes"`, `:seq="discoverProbeSeq"`, `:tolerance-ms="discoverToleranceMs"`} {
+			assert.Contains(t, sec, prop, "%s 的 <discover-knee-chart> 缺少 %s", name, prop)
+		}
+	}
+	assert.Contains(t, html, ".component('discover-knee-chart', DiscoverKneeChart)")
+
+	compStart := strings.Index(html, "const DiscoverKneeChart = {")
+	require.Greater(t, compStart, 0)
+	compEnd := strings.Index(html[compStart:], "\ncreateApp({")
+	require.Greater(t, compEnd, 0)
+	compBody := html[compStart : compStart+compEnd]
+	for _, marker := range []string{
+		"Math.round(warnMs * 1.5)",
+		"!p.no_response",
+		"while (maxMs < needMax)",
+	} {
+		assert.Contains(t, compBody, marker, "DiscoverKneeChart 缺少 %q", marker)
+	}
+
+	tolStart := strings.Index(html, "const discoverToleranceMs = computed(")
+	require.Greater(t, tolStart, 0)
+	tolBody := html[tolStart : tolStart+450]
+	for _, marker := range []string{
+		"discoverResult.value?.tolerance_ms",
+		"discoverCurrent.value?.tolerance_ms",
+		"discoverTolerance.value",
+		"parseGoDurationMs(",
+	} {
+		assert.Contains(t, tolBody, marker, "discoverToleranceMs 缺少 %q", marker)
+	}
+}

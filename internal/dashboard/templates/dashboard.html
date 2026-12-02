@@ -1508,6 +1508,81 @@
     .probe-step.done { color: var(--green); }
     .probe-step.warn .probe-step-dot { background: var(--amber); }
     .probe-step.warn { color: var(--amber); }
+
+    /* ── Discover Knee Chart（與介紹頁同語彙的對數座標 RPS vs p99 拐點圖） ── */
+    .discover-knee-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px 12px;
+      margin-bottom: 20px;
+    }
+    .discover-knee-result-wrap {
+      padding: 0 24px;
+      margin-top: 16px;
+    }
+    .discover-knee-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .discover-knee-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: 0.02em;
+    }
+    .discover-knee-legend {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .dk-leg { display: inline-flex; align-items: center; gap: 5px; }
+    .dk-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .dk-dot.pass { background: var(--green); }
+    .dk-dot.warn { background: var(--amber); }
+    .dk-dot.fail { background: var(--red); }
+    .discover-knee-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      overflow: visible;
+    }
+    .dk-grid line { stroke: var(--border); stroke-width: 1; opacity: 0.7; }
+    .dk-axis text {
+      fill: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+    .dk-axis-y text { text-anchor: end; }
+    .dk-axis-x text { text-anchor: middle; }
+    .dk-axis-title {
+      fill: var(--muted);
+      font-size: 10.5px;
+      text-anchor: middle;
+    }
+    .dk-limit { stroke-width: 1.25; stroke-dasharray: 4 4; }
+    .dk-limit.warn { stroke: var(--amber); opacity: 0.85; }
+    .dk-limit.fail { stroke: var(--red); opacity: 0.9; }
+    .dk-limit-label { font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; }
+    .dk-limit-label.warn { fill: var(--amber); }
+    .dk-limit-label.fail { fill: var(--red); }
+    .dk-current { stroke: var(--accent); stroke-width: 1.25; stroke-dasharray: 3 3; opacity: 0.7; }
+    .dk-line { fill: none; stroke: var(--accent); stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }
+    .dk-point { stroke: var(--card); stroke-width: 2; }
+    .dk-point.pass { fill: var(--green); }
+    .dk-point.warn { fill: var(--amber); }
+    .dk-point.fail { fill: var(--red); }
+    .discover-knee-note {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
     .probe-step.fail .probe-step-dot { background: var(--red); }
     .probe-step.fail { color: var(--red); }
     .probe-step.active .probe-step-dot {
@@ -3090,6 +3165,15 @@
         <span class="pulse-dot"></span> 初始化中，準備第一個探測點…
       </div>
 
+      <discover-knee-chart
+        v-if="discoverProbes.length > 0 || discoverProbeSeq.length > 0"
+        :probes="discoverProbes"
+        :seq="discoverProbeSeq"
+        :current-rps="discoverCurrent?.rps || 0"
+        :tolerance-ms="discoverToleranceMs"
+        :live="true"
+      ></discover-knee-chart>
+
       <!-- Completed probes table -->
       <table v-if="discoverProbes.length > 0" class="probe-table">
         <thead>
@@ -3176,6 +3260,16 @@
           超過這個速率後，回應時間或錯誤率開始上升。
         </template>
       </div>
+    </div>
+
+    <div v-if="discoverProbes.length > 0" class="discover-knee-result-wrap">
+      <discover-knee-chart
+        :probes="discoverProbes"
+        :seq="discoverProbeSeq"
+        :current-rps="0"
+        :tolerance-ms="discoverToleranceMs"
+        :live="false"
+      ></discover-knee-chart>
     </div>
 
     <!-- 容量比較（上傳的基準或自動跟上一次比）：文案與 run 結果頁、CLI 同源 -->
@@ -3298,6 +3392,159 @@ const PreflightPanel = {
     return { r, ms };
   },
   template: PREFLIGHT_PANEL_TEMPLATE,
+};
+
+const DISCOVER_KNEE_CHART_TEMPLATE = `
+<div class="discover-knee-card">
+  <div class="discover-knee-head">
+    <span class="discover-knee-title">RPS 與 p99 延遲曲線（對數座標）</span>
+    <span class="discover-knee-legend">
+      <span class="dk-leg"><span class="dk-dot pass"></span>通過</span>
+      <span class="dk-leg"><span class="dk-dot warn"></span>警告</span>
+      <span class="dk-leg"><span class="dk-dot fail"></span>超標</span>
+    </span>
+  </div>
+  <svg class="discover-knee-svg" viewBox="0 0 640 240" role="img" aria-label="各請求速率下的 p99 延遲曲線（對數座標）">
+    <g class="dk-grid">
+      <line v-for="t in geom.yTicks" :key="'g-' + t.ms" x1="56" :y1="t.y" x2="620" :y2="t.y"/>
+    </g>
+    <g class="dk-axis dk-axis-y">
+      <text v-for="t in geom.yTicks" :key="'yl-' + t.ms" x="48" :y="t.y + 4">{{ t.label }}</text>
+    </g>
+    <line class="dk-limit warn" x1="56" :y1="geom.yWarn" x2="620" :y2="geom.yWarn"/>
+    <text class="dk-limit-label warn" x="64" :y="geom.yWarnLabel">警告：p99 &gt; {{ geom.warnLabel }}</text>
+    <line class="dk-limit fail" x1="56" :y1="geom.yFail" x2="620" :y2="geom.yFail"/>
+    <text class="dk-limit-label fail" x="64" :y="geom.yFailLabel">失敗：p99 &gt; {{ geom.failLabel }}</text>
+    <line v-if="geom.currentX !== null" class="dk-current" :x1="geom.currentX" y1="18" :x2="geom.currentX" y2="196"/>
+    <g class="dk-axis dk-axis-x">
+      <text v-for="t in geom.xTicks" :key="'xl-' + t.rps" :x="t.x" y="216">{{ t.rps }}</text>
+    </g>
+    <text class="dk-axis-title" x="338" y="234">每秒請求數（RPS）</text>
+    <polyline v-if="geom.polyline" class="dk-line" :points="geom.polyline"/>
+    <g>
+      <circle v-for="pt in geom.points" :key="'pt-' + pt.rps" :class="'dk-point ' + pt.status" :cx="pt.x" :cy="pt.y" r="5">
+        <title>{{ pt.tip }}</title>
+      </circle>
+    </g>
+  </svg>
+  <div v-if="geom.omittedCount > 0" class="discover-knee-note">另有 {{ geom.omittedCount }} 個無回應探測點未繪於延遲軸，請見下方表格。</div>
+</div>`;
+
+const DiscoverKneeChart = {
+  props: {
+    probes: { type: Array, default: () => [] },
+    seq: { type: Array, default: () => [] },
+    currentRps: { type: Number, default: 0 },
+    toleranceMs: { type: Number, default: 2000 },
+    live: { type: Boolean, default: false },
+  },
+  setup(props) {
+    function fmtLatency(ms) {
+      if (ms <= 0) return '< 1ms';
+      if (ms >= 1000) {
+        const s = ms / 1000;
+        return Number.isInteger(s) ? s + 's' : s.toFixed(1).replace(/\.0$/, '') + 's';
+      }
+      return Math.round(ms) + 'ms';
+    }
+    const geom = computed(() => {
+      const x0 = 56, x1 = 620, yTop = 18, yBottom = 196;
+      const probes = Array.isArray(props.probes) ? props.probes : [];
+      const seq = Array.isArray(props.seq) ? props.seq : [];
+
+      const warnMs = props.toleranceMs > 0 ? props.toleranceMs : 2000;
+      const failMs = Math.round(warnMs * 1.5);
+
+      // 只略過後端明確標記無回應(sum.Total == 0 → no_response: true)的探測點;
+      // 正常的亞毫秒回應(p99_ms == 0 且 no_response 為假)視為 < 1ms,落在對數軸底端。
+      const plottable = probes.filter((p) => p && !p.no_response);
+      const omittedCount = probes.length - plottable.length;
+
+      let minVal = warnMs, maxProbe = 0;
+      for (const p of plottable) {
+        const v = Math.max(1, p.p99_ms);
+        if (p.p99_ms < 10) minVal = Math.min(minVal, v);
+        if (v > maxProbe) maxProbe = v;
+      }
+      const minMs = minVal < 10 ? 1 : 10;
+      const needMax = Math.max(failMs * 1.35, maxProbe * 1.25, 1000);
+      const decades = [minMs];
+      let maxMs = minMs;
+      while (maxMs < needMax) {
+        maxMs *= 10;
+        decades.push(maxMs);
+      }
+      const logMin = Math.log10(minMs);
+      const logSpan = Math.max(1, Math.log10(maxMs) - logMin);
+      const yOf = (ms) => {
+        const clamped = Math.min(maxMs, Math.max(minMs, ms));
+        const ratio = (Math.log10(clamped) - logMin) / logSpan;
+        return +(yBottom - ratio * (yBottom - yTop)).toFixed(1);
+      };
+
+      const yTicks = decades.map((d) => ({ ms: d, y: yOf(d), label: fmtLatency(d) }));
+
+      const rawAxis = props.live && seq.length > 0 ? [...seq] : probes.map((p) => p.rps);
+      for (const p of probes) {
+        if (!rawAxis.includes(p.rps)) rawAxis.push(p.rps);
+      }
+      const xCount = rawAxis.length;
+      const xOfIndex = (i) => {
+        if (xCount <= 1) return +((x0 + x1) / 2).toFixed(1);
+        return +(x0 + (i / (xCount - 1)) * (x1 - x0)).toFixed(1);
+      };
+      const xIndexByRps = new Map(rawAxis.map((rps, i) => [rps, i]));
+
+      const step = Math.max(1, Math.ceil(xCount / 10));
+      const xTicks = [];
+      for (let i = 0; i < xCount; i += step) {
+        xTicks.push({ rps: rawAxis[i], x: xOfIndex(i) });
+      }
+      if (xCount > 1) {
+        const lastX = xOfIndex(xCount - 1);
+        const prev = xTicks[xTicks.length - 1];
+        if (prev && prev.rps !== rawAxis[xCount - 1]) {
+          if (lastX - prev.x < 34 && xTicks.length > 1) xTicks.pop();
+          xTicks.push({ rps: rawAxis[xCount - 1], x: lastX });
+        }
+      }
+
+      const points = [];
+      for (const p of plottable) {
+        const idx = xIndexByRps.get(p.rps);
+        if (idx === undefined) continue;
+        const x = xOfIndex(idx);
+        const y = yOf(Math.max(minMs, p.p99_ms));
+        const status = (p.status === 'pass' || p.status === 'warn' || p.status === 'fail') ? p.status : 'pass';
+        const tip = `${p.rps} RPS · p99 ${fmtLatency(p.p99_ms)} · 錯誤率 ${(p.error_pct || 0).toFixed(1)}%`;
+        points.push({ rps: p.rps, x, y, status, tip });
+      }
+      const polyline = points.length >= 2 ? points.map((pt) => `${pt.x},${pt.y}`).join(' ') : '';
+
+      const curIdx = props.live && props.currentRps > 0 ? xIndexByRps.get(props.currentRps) : undefined;
+      const currentX = curIdx !== undefined ? xOfIndex(curIdx) : null;
+
+      const yWarn = yOf(warnMs);
+      const yFail = yOf(failMs);
+      let yFailLabel = Math.max(yTop + 10, +(yFail - 5).toFixed(1));
+      let yWarnLabel = Math.min(yBottom - 4, +(yWarn + 13).toFixed(1));
+      if (yWarnLabel - yFailLabel < 13) {
+        yFailLabel = Math.max(yTop + 10, +(yWarnLabel - 13).toFixed(1));
+        if (yWarnLabel - yFailLabel < 13) {
+          yWarnLabel = Math.min(yBottom - 4, +(yFailLabel + 13).toFixed(1));
+        }
+      }
+
+      return {
+        yTicks, xTicks, points, polyline, currentX, omittedCount,
+        yWarn, yFail, yWarnLabel, yFailLabel,
+        warnLabel: fmtLatency(warnMs),
+        failLabel: fmtLatency(failMs),
+      };
+    });
+    return { geom };
+  },
+  template: DISCOVER_KNEE_CHART_TEMPLATE,
 };
 
 createApp({
@@ -3646,6 +3893,9 @@ createApp({
     const discoverResult = ref(null);
     const discoverCurrent = ref(null);
     const discoverProbeSeq = ref([]);
+    // 鎖存後端回報的 tolerance_ms:探測點之間 discoverCurrent 會短暫為 null,
+    // 鎖存後重新整理或換級間隙都不會讓門檻線閃回表單預設的 2s。
+    const discoverTolerance = ref(0);
 
     const snap = reactive({
       rps: 0, total: 0, errors: 0, error_pct: 0,
@@ -3816,11 +4066,16 @@ createApp({
             savedScenario.value = null; scenarioError.value = '';
             discoverCurrent.value = null;
             discoverProbeSeq.value = [];
+            discoverTolerance.value = 0;
             view.value = 'discover-live';
           }
           if (d.discover_probes) discoverProbes.value = d.discover_probes;
-          if (d.discover_result) discoverResult.value = d.discover_result;
+          if (d.discover_result) {
+            discoverResult.value = d.discover_result;
+            if (d.discover_result.tolerance_ms > 0) discoverTolerance.value = d.discover_result.tolerance_ms;
+          }
           discoverCurrent.value = d.discover_current || null;
+          if (d.discover_current?.tolerance_ms > 0) discoverTolerance.value = d.discover_current.tolerance_ms;
           if (d.discover_probe_seq && d.discover_probe_seq.length > 0) {
             discoverProbeSeq.value = d.discover_probe_seq;
           }
@@ -3865,6 +4120,7 @@ createApp({
       if (d.state === 'done' && d.discover_mode) {
         discoverProbes.value = d.discover_probes || [];
         discoverResult.value = d.discover_result || null;
+        if (d.discover_result?.tolerance_ms > 0) discoverTolerance.value = d.discover_result.tolerance_ms;
         discoverProbeSeq.value = d.discover_probe_seq || [];
         discoverCurrent.value = null;
         view.value = 'discover-result';
@@ -4587,6 +4843,27 @@ createApp({
       return Math.floor(s / 60) + 'm' + (s % 60) + 's';
     }
 
+    function parseGoDurationMs(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return 0;
+      const units = { ns: 1e-6, us: 1e-3, 'µs': 1e-3, 'μs': 1e-3, ms: 1, s: 1000, m: 60000, h: 3600000 };
+      const re = /(\d+(?:\.\d+)?|\.\d+)(ns|us|µs|μs|ms|s|m|h)/g;
+      let total = 0, consumed = 0, m;
+      while ((m = re.exec(s)) !== null) {
+        if (m.index !== consumed) return 0;
+        total += Number(m[1]) * units[m[2]];
+        consumed = re.lastIndex;
+      }
+      return consumed === s.length && total > 0 ? Math.round(total) : 0;
+    }
+
+    const discoverToleranceMs = computed(() => {
+      if (discoverResult.value?.tolerance_ms > 0) return discoverResult.value.tolerance_ms;
+      if (discoverCurrent.value?.tolerance_ms > 0) return discoverCurrent.value.tolerance_ms;
+      if (discoverTolerance.value > 0) return discoverTolerance.value;
+      return parseGoDurationMs(discoverForm.tolerance) || 2000;
+    });
+
     return {
       downloadReport, reportError, cmpTitle,
       savedScenario, scenarioError, downloadScenario,
@@ -4600,6 +4877,7 @@ createApp({
       wizardStep, guided, activeGuidedProfile, wizardDuration,
       rpsCanvas, latCanvas, finalVerdict, nlSummary, lastStepMetrics, lastGroupMetrics,
       discoverForm, discoverProbes, discoverResult, discoverCurrent, discoverProbeSeq,
+      discoverToleranceMs,
       probeStepClass,
       runTest, startScenario, stopTest, resetSetup, startDiscover, pickMode, goHome,
       triggerFileInput, handleFileChange, handleDrop, clearScenario,
@@ -4623,7 +4901,7 @@ createApp({
       canRerunResult, canRerunDiscover, rerunWithParams,
     };
   },
-}).component('preflight-panel', PreflightPanel).mount('#app');
+}).component('preflight-panel', PreflightPanel).component('discover-knee-chart', DiscoverKneeChart).mount('#app');
 </script>
 </body>
 </html>

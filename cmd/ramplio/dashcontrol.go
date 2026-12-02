@@ -74,6 +74,7 @@ type dashController struct {
 	discoverCurrentRPS int
 	discoverProbeStart time.Time
 	discoverProbeDur   time.Duration
+	discoverTolerance  time.Duration
 	discoverProbeSeq   []int
 	// lastDiscover 是最後一次結束的探測(轉情境檔用);新的探測開始時清掉。
 	lastDiscover *discoverOutcome
@@ -269,6 +270,7 @@ func (c *dashController) Start(req dashboard.RunRequest) error {
 	c.discoverActive = false
 	c.discoverProbes = nil
 	c.discoverResult = nil
+	c.discoverTolerance = 0
 	startedAt := time.Now()
 	c.mu.Unlock()
 
@@ -324,6 +326,7 @@ func (c *dashController) startGuided(p *dashboard.GuidedProfile, allowWrite bool
 	c.discoverActive = false
 	c.discoverProbes = nil
 	c.discoverResult = nil
+	c.discoverTolerance = 0
 	startedAt := time.Now()
 	c.mu.Unlock()
 
