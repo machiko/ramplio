@@ -1,24 +1,24 @@
 # 發布指引
 
-推送 `v*` tag 會觸發 `.github/workflows/release.yml`，由 GoReleaser 建置各平台 binary 並發布 GitHub Release（Homebrew tap 目前停用，見下方 A）。介紹頁另由 `.github/workflows/pages.yml` 部署，見下方 B。
+推送 `v*` tag 會觸發 `.github/workflows/release.yml`，由 GoReleaser 建置各平台 binary、發布 GitHub Release，並於正式版自動更新 `machiko/homebrew-tap`（預發布不推 tap）。介紹頁另由 `.github/workflows/pages.yml` 部署，見下方 B。
 
 ---
 
-## A. Homebrew Tap 啟用前檢查清單（Card 0C 準備）
+## A. Homebrew Tap（`machiko/homebrew-tap`）
 
-`.goreleaser.yaml` 的 `homebrew_casks` 已寫好，但 `skip_upload: true` 暫時停用。依序完成以下 3 步後才改成 `auto`。
+已完成啟用配置：
+- `machiko/homebrew-tap` 公開 repo 與 `HOMEBREW_TAP_GITHUB_TOKEN`（fine-grained PAT，僅授權 `machiko/homebrew-tap` 的 `Contents: Read and write`）已就緒。
+- `.github/workflows/release.yml` 已收斂權限至 job 層級並鎖定全部 action 的 commit SHA。
+- `.goreleaser.yaml` 的 `homebrew_casks` 已設為 `skip_upload: auto`（正式版更新 `Casks/ramplio.rb`，預發布略過）。
 
-**前置建議**：`release.yml` 的 `goreleaser` job 目前仍以版號 tag 引用 action（`checkout@v4`、`setup-go@v5`、`goreleaser-action@v6`），且權限給在 workflow 層級。啟用 tap 後這個 job 會拿到跨 repo 的 PAT，建議先把 action 改成 commit SHA 鎖定、權限收斂到 job 層級，再做第 2 步。
+### 啟用後首次驗證
+- [ ] 下一次正式版發布後，確認 `machiko/homebrew-tap` 出現 `Casks/ramplio.rb` commit。
+- [ ] 本機實測 `brew install machiko/tap/ramplio && ramplio --version`。
+- [ ] 實測可用後，將介紹頁 `site/index.html` 與 `site/app.js` 裡的 `install.brew.tab`（拿掉「即將推出」）與 `install.brew.note` 改回正式說明。
 
-- [ ] **1. 建 tap repo**：在 GitHub 建立公開 repo `machiko/homebrew-tap`（名稱必須以 `homebrew-` 開頭，`brew install machiko/tap/ramplio` 才找得到）。放一個 README 即可，`Casks/` 目錄由 GoReleaser 自動建立。
-- [ ] **2. 建 token 並存成 secret**：建立 fine-grained PAT，**只**授權 `machiko/homebrew-tap`，權限只開 `Contents: Read and write`，設定到期日。存到 `machiko/ramplio` 的 Actions secret，名稱為 `HOMEBREW_TAP_GITHUB_TOKEN`。不要用 classic PAT，它會拿到你所有 repo 的寫入權。
-- [ ] **3. 啟用並驗證**：
-  1. 把 `.goreleaser.yaml` 的 `skip_upload: true` 改成 `skip_upload: auto`（預發布不推 tap，正式版才推），開分支走 PR。
-  2. 本機先跑 `go run github.com/goreleaser/goreleaser/v2@latest check`。
-  3. 下一次正式版發布後確認 tap repo 多了 `Casks/ramplio.rb` 的 commit，再執行 `brew install machiko/tap/ramplio && ramplio --version`。
-  4. 把介紹頁的 Homebrew 分頁改回正式說明：`site/app.js` 與 `site/index.html` 裡的 `install.brew.tab`（拿掉「即將推出」）與 `install.brew.note`。
-
-PAT 到期前要換新的 secret，否則發布時 `goreleaser` job 會在推 tap 那一步失敗；換好 secret 後到 Actions 頁面 re-run。
+### 維護提醒
+- PAT 到期前要換新的 `HOMEBREW_TAP_GITHUB_TOKEN` secret，否則發布時 `goreleaser` job 會在推 tap 那一步失敗；換好 secret 後到 Actions 頁面 re-run。
+- 升級 `release.yml` 的 action 時，請一併更新 commit SHA 與旁邊的版號註解。
 
 ---
 

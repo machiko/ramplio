@@ -6,22 +6,26 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
+# 最小權限:頂層全部關閉,由 job 自行宣告需要的最小集合
+permissions: {}
 
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # 建立 GitHub Release 與上傳 assets
     steps:
-      - uses: actions/checkout@v4
+      # 第三方 action 以 commit SHA 鎖定(註解為對應版號),避免跨 repo PAT 暴露於 tag 供應鏈風險
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # GoReleaser 需要完整歷史與 tags 才能產生 changelog 與版本號
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
