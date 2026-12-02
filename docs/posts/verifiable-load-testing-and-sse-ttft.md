@@ -40,7 +40,7 @@ $ brew install machiko/tap/ramplio
 $ ramplio verify
 ```
 
-Real output from `v3.7.1` on Apple Silicon:
+Real output from `v3.7` on Apple Silicon:
 
 ```text
   Injected: fixed 50ms | Load: 10 VU × 3s | Tolerance: ±20ms

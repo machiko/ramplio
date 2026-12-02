@@ -267,6 +267,7 @@ v3.5.0  上手就會用         ── 單一入口 ramplio <網址|curl>、自�
 v3.6.0  網頁版也上手就會用 ── 儀表板貼網址或 curl 就跑、預檢面板、調整參數再跑、探測轉情境、最近紀錄、預設只綁本機
 v3.7.0  完全離線與介紹頁   ── 儀表板與 HTML 報告零外連＋CSP、修復報告 XSS、GitHub Pages 靜態介紹頁
 v3.7.1  Homebrew Tap 上線  ── 啟用 machiko/homebrew-tap 自動發布、release.yml SHA 鎖定、介紹頁移除即將推出
+v3.7.2  探測拐點曲線圖     ── 儀表板 Discover 進行中與結果頁加入對數座標 RPS vs p99 拐點圖，對齊介紹頁體驗
 ```
 
 ---
