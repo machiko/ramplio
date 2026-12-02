@@ -1,6 +1,6 @@
 # Showcase Post 1: Show HN & Reddit (`r/golang` / `r/devops`) Launch Pack
 
-> Ready-to-paste drafts written specifically for technical communities (no marketing fluff, concrete engineering trade-offs, honest caveats). Every command and measurement below is verified against Ramplio `v3.7.1`.
+> Ready-to-paste drafts written specifically for technical communities (no marketing fluff, concrete engineering trade-offs, honest caveats). Every command and measurement below is verified against Ramplio `v3.7.2`.
 
 ---
 
@@ -38,7 +38,7 @@ Would love feedback on the measurement methodology (`docs/accuracy.md`), the fix
 
 ### Post Body
 
-I've been building **Ramplio**, an open-source HTTP/SSE/WebSocket load testing and capacity discovery tool written in Go (`v3.7.1`, MIT):
+I've been building **Ramplio**, an open-source HTTP/SSE/WebSocket load testing and capacity discovery tool written in Go (`v3.7.2`, MIT):
 
 - GitHub: https://github.com/machiko/ramplio
 - Static overview page: https://machiko.github.io/ramplio/
@@ -83,5 +83,5 @@ Happy to answer questions about the Go concurrency model, HDR histogram merging 
 ## Pre-Post Checklist
 
 - [ ] Confirm `https://machiko.github.io/ramplio/` loads cleanly in an incognito browser (check both EN and zh-TW).
-- [ ] Confirm `brew install machiko/tap/ramplio && ramplio --version` prints `3.7.1`.
+- [ ] Confirm `brew install machiko/tap/ramplio && ramplio --version` prints `3.7.2`.
 - [ ] For Show HN: submit on a weekday morning US Pacific Time (e.g., 8:00–10:00 AM PT / 23:00–01:00 Taipei time) and stay online for 2–3 hours to answer technical comments.
