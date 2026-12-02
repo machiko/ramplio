@@ -141,7 +141,7 @@ func TestSite_EveryI18nKeyHasBothTranslations(t *testing.T) {
 	}
 }
 
-// 安裝分頁只提供目前就裝得到的方式:直接下載執行檔(預設)、go install,Homebrew 標示即將推出。
+// 安裝分頁只提供目前就裝得到的方式:直接下載執行檔(預設)、go install 與 Homebrew。
 func TestSite_InstallTabsAreBinaryGoAndHomebrew(t *testing.T) {
 	html := readSiteFile(t, "index.html")
 	tabs := regexp.MustCompile(`(?s)<button[^>]*role="tab"[^>]*\bid="([^"]+)"[^>]*aria-selected="(true|false)"`).FindAllStringSubmatch(html, -1)
