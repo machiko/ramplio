@@ -266,6 +266,7 @@ v3.4.0  場景產生精靈       ── init 精靈支援變動參數、Dashboar
 v3.5.0  上手就會用         ── 單一入口 ramplio <網址|curl>、自動留存比對、run 即時畫面、探測結果存成情境檔
 v3.6.0  網頁版也上手就會用 ── 儀表板貼網址或 curl 就跑、預檢面板、調整參數再跑、探測轉情境、最近紀錄、預設只綁本機
 v3.7.0  完全離線與介紹頁   ── 儀表板與 HTML 報告零外連＋CSP、修復報告 XSS、GitHub Pages 靜態介紹頁
+v3.7.1  Homebrew Tap 上線  ── 啟用 machiko/homebrew-tap 自動發布、release.yml SHA 鎖定、介紹頁移除即將推出
 ```
 
 ---

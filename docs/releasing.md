@@ -12,9 +12,8 @@
 - `.goreleaser.yaml` 的 `homebrew_casks` 已設為 `skip_upload: auto`（正式版更新 `Casks/ramplio.rb`，預發布略過）。
 
 ### 啟用後首次驗證
-- [ ] 下一次正式版發布後，確認 `machiko/homebrew-tap` 出現 `Casks/ramplio.rb` commit。
+- [ ] `v3.7.1` 發布後，確認 `machiko/homebrew-tap` 出現 `Casks/ramplio.rb` commit。
 - [ ] 本機實測 `brew install machiko/tap/ramplio && ramplio --version`。
-- [ ] 實測可用後，將介紹頁 `site/index.html` 與 `site/app.js` 裡的 `install.brew.tab`（拿掉「即將推出」）與 `install.brew.note` 改回正式說明。
 
 ### 維護提醒
 - PAT 到期前要換新的 `HOMEBREW_TAP_GITHUB_TOKEN` secret，否則發布時 `goreleaser` job 會在推 tap 那一步失敗；換好 secret 後到 Actions 頁面 re-run。
@@ -27,7 +26,7 @@
 `site/` 由 `.github/workflows/pages.yml` 部署，不跟版本發布綁在一起：push 到 `main` 且改到 `site/**` 時自動部署，也可以在 Actions 頁面手動觸發（workflow_dispatch）。
 
 - [ ] **啟用 Pages（只做一次）**：repo 的 **Settings → Pages → Build and deployment → Source** 選 **GitHub Actions**。沒設定時 `deploy-pages` 那一步會失敗。
-- [ ] **安裝指令對得上**：介紹頁預設顯示「直接下載」分頁，連到 GitHub Releases，任何已發布的版本都能立刻下載；Go Install 分頁不依賴發布。Homebrew 分頁標示「即將推出」，完成上方 A 段後再改回正式說明。
+- [ ] **安裝指令對得上**：介紹頁提供「直接下載」（預設，GitHub Releases）、Go Install 與 Homebrew 三個分頁，皆對應已啟用的發布管道。
 - [ ] **部署後檢查**：打開 <https://machiko.github.io/ramplio/>，確認頁面正常、切換語言有效；DevTools 的 Console 沒有 CSP 錯誤，Network 只有同源請求。
 
 `pages.yml` 不跑測試，介紹頁的守門測試（`internal/webassets/site_guard_test.go`）由 `test.yml` 負責。`site/` 的改動請走 PR，等測試通過再合併，不要直接 push 到 `main`。

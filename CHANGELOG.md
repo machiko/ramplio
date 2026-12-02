@@ -9,6 +9,14 @@ Ramplio 的所有重要變更都記錄於此。
 
 ---
 
+## [v3.7.1] — Homebrew Tap 正式上線 (2026-12-02)
+
+### 變更
+- **啟用 Homebrew Tap 自動發布（`machiko/homebrew-tap`）**：`.goreleaser.yaml` 的 `homebrew_casks` 改為 `skip_upload: auto`（正式版自動更新 `Casks/ramplio.rb`，預發布略過），並將棄用的 `hooks.post.install` 遷移為宣告式 `hooks.post.install_steps`；`.github/workflows/release.yml` 權限收斂至 job 層級並將全部 action 鎖定完整 commit SHA。
+- **介紹頁 Homebrew 分頁轉為正式文案**：移除 `site/` 的「即將推出」標示，改為 macOS 安裝說明。
+
+---
+
 ## [v3.7.0] — 完全離線、零外連與靜態介紹頁 (2026-12-02)
 
 ### 新增

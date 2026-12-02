@@ -128,7 +128,7 @@
       <div class="tabs" role="tablist" data-i18n-aria="install.tabs" aria-label="Install methods">
         <button type="button" role="tab" class="tab" id="tab-dl" aria-controls="panel-dl" aria-selected="true" data-i18n="install.download">Direct Binary</button>
         <button type="button" role="tab" class="tab" id="tab-go" aria-controls="panel-go" aria-selected="false" tabindex="-1">Go Install</button>
-        <button type="button" role="tab" class="tab" id="tab-brew" aria-controls="panel-brew" aria-selected="false" tabindex="-1" data-i18n="install.brew.tab">Homebrew (soon)</button>
+        <button type="button" role="tab" class="tab" id="tab-brew" aria-controls="panel-brew" aria-selected="false" tabindex="-1" data-i18n="install.brew.tab">Homebrew</button>
       </div>
 
       <div class="tab-panel" role="tabpanel" id="panel-dl" aria-labelledby="tab-dl">
@@ -141,7 +141,7 @@
       </div>
       <div class="tab-panel" role="tabpanel" id="panel-brew" aria-labelledby="tab-brew" hidden>
         <div class="cmd"><code>brew install machiko/tap/ramplio</code><button type="button" class="copy" data-i18n-aria="copy.aria" aria-label="Copy command"><svg class="icon" width="1em" height="1em" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M300-200q-24 0-42-18t-18-42v-560q0-24 18-42t42-18h440q24 0 42 18t18 42v560q0 24-18 42t-42 18H300Zm0-60h440v-560H300v560ZM180-80q-24 0-42-18t-18-42v-620h60v620h500v60H180Zm120-180v-560 560Z"/></svg><span class="copy-label" data-i18n="copy.label">Copy</span></button></div>
-        <p class="panel-note" data-i18n="install.brew.note">Coming soon: the Homebrew tap is not live yet. Download a prebuilt binary or use go install for now.</p>
+        <p class="panel-note" data-i18n="install.brew.note">macOS (Apple Silicon &amp; Intel). Installs via machiko/homebrew-tap and clears the quarantine flag automatically.</p>
       </div>
       <p class="copy-status" id="copy-status" role="status" aria-live="polite"></p>
     </section>
