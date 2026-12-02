@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/machiko/ramplio/v3/internal/baseline"
@@ -41,6 +42,9 @@ func (c *dashController) StartDiscover(req dashboard.DiscoverRequest) error {
 		if err != nil {
 			return invalidf("invalid tolerance %q", req.Tolerance)
 		}
+		if tol < time.Millisecond {
+			return invalidf("tolerance 至少需要 1ms，收到 %q", req.Tolerance)
+		}
 	}
 	pd := 15 * time.Second
 	if req.ProbeDuration != "" {
@@ -76,9 +80,13 @@ func (c *dashController) StartDiscover(req dashboard.DiscoverRequest) error {
 	c.result = nil
 	// 與 CLI discover 共用 key;header/body 只以指紋進 key。
 	c.historyKey = discoverTargetKey(target, tol, maxRPS, pd)
+	probeSeq := discover.ProbeSequence(maxRPS)
 	c.discoverActive = true
 	c.discoverProbes = nil
 	c.discoverResult = nil
+	c.discoverProbeSeq = probeSeq
+	c.discoverProbeDur = pd
+	c.discoverTolerance = tol
 	c.lastDiscover = nil
 	c.mu.Unlock()
 
@@ -98,12 +106,6 @@ func (c *dashController) runDiscover(ctx context.Context, target protocols.Reque
 		HTTPConfig:    c.httpCfg,
 	}
 
-	probeSeq := discover.ProbeSequence(maxRPS)
-	c.mu.Lock()
-	c.discoverProbeSeq = probeSeq
-	c.discoverProbeDur = pd
-	c.mu.Unlock()
-
 	prober := discover.New(cfg)
 	result := prober.Run(ctx,
 		func(rps int) {
@@ -121,10 +123,11 @@ func (c *dashController) runDiscover(ctx context.Context, target protocols.Reque
 				status = "fail"
 			}
 			snap := dashboard.DiscoverProbeSnap{
-				RPS:      pr.RPS,
-				P99Ms:    pr.P99.Milliseconds(),
-				ErrorPct: pr.ErrorRate,
-				Status:   status,
+				RPS:        pr.RPS,
+				P99Ms:      pr.P99.Milliseconds(),
+				ErrorPct:   pr.ErrorRate,
+				Status:     status,
+				NoResponse: pr.Total == 0,
 			}
 			c.mu.Lock()
 			c.discoverProbes = append(c.discoverProbes, snap)
@@ -138,6 +141,7 @@ func (c *dashController) runDiscover(ctx context.Context, target protocols.Reque
 		SafeLimit:     result.SafeLimit,
 		BreakingPoint: result.BreakingPoint,
 		Exhausted:     result.Exhausted,
+		ToleranceMs:   tol.Milliseconds(),
 		Interrupted:   interrupted,
 	}
 	discResult.Compare = c.discoverCompare(ctx, target.URL, result)
@@ -157,9 +161,10 @@ func (c *dashController) DiscoverProgress() ([]dashboard.DiscoverProbeSnap, *das
 			RPS:             c.discoverCurrentRPS,
 			ElapsedMs:       time.Since(c.discoverProbeStart).Milliseconds(),
 			ProbeDurationMs: c.discoverProbeDur.Milliseconds(),
+			ToleranceMs:     c.discoverTolerance.Milliseconds(),
 		}
 	}
-	return c.discoverProbes, c.discoverResult, cur, c.discoverProbeSeq, c.discoverActive
+	return slices.Clone(c.discoverProbes), c.discoverResult, cur, slices.Clone(c.discoverProbeSeq), c.discoverActive
 }
 
 // discoverCompare 留存這次探測並決定比較卡:有上傳基準時以它為準,

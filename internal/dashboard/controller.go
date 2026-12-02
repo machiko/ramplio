@@ -163,10 +163,11 @@ type DiscoverRequest struct {
 
 // DiscoverProbeSnap is a single probe result pushed over WebSocket.
 type DiscoverProbeSnap struct {
-	RPS      int     `json:"rps"`
-	P99Ms    int64   `json:"p99_ms"`
-	ErrorPct float64 `json:"error_pct"`
-	Status   string  `json:"status"` // "pass", "warn", "fail"
+	RPS        int     `json:"rps"`
+	P99Ms      int64   `json:"p99_ms"`
+	ErrorPct   float64 `json:"error_pct"`
+	Status     string  `json:"status"` // "pass", "warn", "fail"
+	NoResponse bool    `json:"no_response,omitempty"`
 }
 
 // DiscoverResultSnap is the final capacity report pushed over WebSocket.
@@ -174,6 +175,9 @@ type DiscoverResultSnap struct {
 	SafeLimit     int  `json:"safe_limit"`
 	BreakingPoint int  `json:"breaking_point"`
 	Exhausted     bool `json:"exhausted"`
+	// ToleranceMs 是這次探測實際使用的 p99 容忍門檻(ms),供結果頁拐點圖畫出
+	// 警告(1x)與失敗(1.5x)門檻線,重新整理後仍與後端判定一致。
+	ToleranceMs int64 `json:"tolerance_ms,omitempty"`
 	// Interrupted 表示探測被中止,結果不完整(不能存成情境檔)。
 	Interrupted bool `json:"interrupted,omitempty"`
 	// Compare 是與上傳基準或同目標上一筆紀錄的比較(兩者都沒有時缺席)。
@@ -221,6 +225,7 @@ type DiscoverCurrentSnap struct {
 	RPS             int   `json:"rps"`
 	ElapsedMs       int64 `json:"elapsed_ms"`
 	ProbeDurationMs int64 `json:"probe_duration_ms"`
+	ToleranceMs     int64 `json:"tolerance_ms,omitempty"`
 }
 
 // Controller extends LiveProvider with start/stop lifecycle control for the web dashboard.
